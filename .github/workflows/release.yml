@@ -136,6 +136,12 @@ jobs:
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]
       - name: Verify runner Docker tooling
         run: docker buildx version
+      - name: Create pinned BuildKit builder
+        run: |
+          docker buildx create --use --name mygarmin-release \
+            --driver docker-container \
+            --driver-opt image=moby/buildkit:v0.26.3@sha256:5601811fde88bb9e8a577bfe804af82bccb712e1cd07ff94663bded5e628cf75
+          docker buildx inspect --bootstrap
       - name: Log in to GHCR
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
