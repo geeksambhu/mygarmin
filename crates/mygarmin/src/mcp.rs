@@ -335,12 +335,14 @@ struct HealthMetricArgs {
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 enum HealthMetric {
+    UserSummary,
     Steps,
     Stress,
     Hydration,
     Hrv,
     BodyBattery,
     Weight,
+    WeightEntries,
     HeartRate,
     HeartRateZones,
     FitnessAge,
@@ -355,12 +357,14 @@ enum HealthMetric {
 impl HealthMetric {
     fn as_str(self) -> &'static str {
         match self {
+            Self::UserSummary => "user_summary",
             Self::Steps => "steps",
             Self::Stress => "stress",
             Self::Hydration => "hydration",
             Self::Hrv => "hrv",
             Self::BodyBattery => "body_battery",
             Self::Weight => "weight",
+            Self::WeightEntries => "weight_entries",
             Self::HeartRate => "heart_rate",
             Self::HeartRateZones => "heart_rate_zones",
             Self::FitnessAge => "fitness_age",
@@ -772,6 +776,7 @@ impl MyGarmin {
             "hydration" | "body_battery" => 31,
             "hrv"
             | "weight"
+            | "weight_entries"
             | "vo2_max"
             | "sleep_summaries"
             | "wellness_activity_summaries"
@@ -1052,8 +1057,8 @@ pub(crate) fn requested_period(
     days: u16,
 ) -> String {
     match name {
-        "daily_summary" | "sleep" | "heart_rate" | "heart_rate_zones" | "fitness_age"
-        | "menstrual_summary" | "menstrual_day_view" => {
+        "daily_summary" | "user_summary" | "sleep" | "heart_rate" | "heart_rate_zones"
+        | "fitness_age" | "menstrual_summary" | "menstrual_day_view" => {
             date.map(str::to_owned).unwrap_or_else(current_date)
         }
         "daily_summaries" => {
@@ -1072,6 +1077,7 @@ pub(crate) fn requested_period(
         | "hrv"
         | "body_battery"
         | "weight"
+        | "weight_entries"
         | "vo2_max"
         | "sleep_summaries"
         | "wellness_activity_summaries"
@@ -1107,9 +1113,12 @@ pub(crate) fn response_envelope(
     })
 }
 
-fn demo_response(name: &str) -> Option<Value> {
+pub(crate) fn demo_response(name: &str) -> Option<Value> {
     Some(match name {
         "daily_summary" => demo_daily(),
+        "user_summary" => {
+            json!({"demo":true,"metric":"user_summary","sample":"synthetic daily summary; not a Garmin response","source":"synthetic demo data"})
+        }
         "sleep" => {
             json!({"demo":true,"date":"2026-06-17","sleepDurationSeconds":27900,"sleepScore":82,"stages":{"deepSeconds":5400,"lightSeconds":14400,"remSeconds":6000,"awakeSeconds":1200},"source":"synthetic demo data"})
         }
@@ -1128,6 +1137,7 @@ fn demo_response(name: &str) -> Option<Value> {
         | "hrv"
         | "body_battery"
         | "weight"
+        | "weight_entries"
         | "heart_rate"
         | "heart_rate_zones"
         | "fitness_age"

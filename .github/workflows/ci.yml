@@ -19,10 +19,20 @@ jobs:
         run: rustup default 1.100.1
       - name: Check formatting
         run: cargo fmt --all -- --check
+      - name: Check locked dependency sources and known malicious releases
+        run: python3 scripts/check_rust_supply_chain.py
       - name: Lint
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --all-features --locked
+      - name: Build executable for MCP smoke test
+        run: cargo build --locked --package mygarmin
+      - name: Exercise MCP stdio transport with synthetic data
+        run: python3 scripts/smoke_mcp.py target/debug/mygarmin
+      - name: Exercise protected Streamable HTTP with synthetic data
+        run: python3 scripts/smoke_http.py target/debug/mygarmin
+      - name: Validate Agent Skill
+        run: ruby scripts/validate_skill.rb skills/mygarmin
       - name: Validate Docker Compose with synthetic secrets
         shell: bash
         run: |
@@ -41,3 +51,7 @@ jobs:
           MYGARMIN_CACHE_KEY_FILE="$fixture_dir/secrets/cache-key" \
           MYGARMIN_HTTP_BEARER_TOKEN_FILE="$fixture_dir/secrets/origin-token" \
             docker compose --env-file .env.docker.example config --quiet
+      - name: Build pinned container image
+        run: docker build --tag mygarmin:ci .
+      - name: Smoke-test protected container MCP
+        run: python3 scripts/smoke_docker.py mygarmin:ci

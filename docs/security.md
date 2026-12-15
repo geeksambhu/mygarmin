@@ -14,7 +14,7 @@ The explicit `export-activity --include-location` CLI operation is the sole exce
 
 ## Local and remote access
 
-Stdio is the preferred local transport. The optional HTTP transport binds only to loopback, requires a separate mode-0600 bearer secret, uses constant-time credential comparison, strips the origin Authorization header before invoking MCP, and applies exact host/origin allowlists. `/healthz` reports process liveness; `/readyz` reports whether local configuration and Garmin credentials can be loaded, and verifies the encrypted cache when it is enabled. The HTTP origin is not directly suitable for internet exposure.
+Stdio is the preferred local transport. Native HTTP binds only to loopback by default. It requires a separate mode-0600 bearer secret, uses constant-time credential comparison, strips the origin Authorization header before invoking MCP, and applies exact host/origin allowlists. Compose opts into a container bridge-interface bind only while publishing the service on host loopback and retaining the same bearer and exact-host checks. `/healthz` reports process liveness; `/readyz` reports whether local configuration and Garmin credentials can be loaded, and verifies the encrypted cache when it is enabled. The HTTP origin is not directly suitable for internet exposure.
 
 For remote access, Cloudflare MCP Portal is intended to provide the assistant's OAuth login and owner identity policy. A separate random origin bearer credential authenticates Portal-to-Pi traffic. The Garmin key/token is never passed to the Portal. This topology is not yet verified against a live Cloudflare Portal or ChatGPT account. See [Cloudflare deployment](cloudflare-tunnel.md) and [authorization boundaries](oauth.md).
 

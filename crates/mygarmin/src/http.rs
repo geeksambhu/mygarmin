@@ -20,17 +20,15 @@ use tokio_util::sync::CancellationToken;
 const MAX_MCP_BODY_BYTES: usize = 256 * 1024;
 
 pub(crate) async fn serve(bind: SocketAddr) -> Result<(), AppError> {
-    if !bind.ip().is_loopback() {
-        return Err(AppError::Message(
-            "HTTP binds to loopback only. Put a trusted OAuth gateway or reverse proxy in front; do not expose the origin listener.".into(),
-        ));
-    }
+    let allow_non_loopback = env::var("MYGARMIN_ALLOW_NON_LOOPBACK_BIND").as_deref() == Ok("1");
+    let configured_hosts = comma_separated_env("MYGARMIN_ALLOWED_HOSTS")?;
+    validate_bind(bind, allow_non_loopback, configured_hosts.is_some())?;
 
     let token_path = env::var_os("MYGARMIN_HTTP_BEARER_TOKEN_FILE").map(PathBuf::from).ok_or_else(|| {
         AppError::Message("Set MYGARMIN_HTTP_BEARER_TOKEN_FILE to a mode-0600 origin credential file before using HTTP.".into())
     })?;
     let token = read_protected_secret_file(&token_path, "HTTP origin bearer")?;
-    let hosts = comma_separated_env("MYGARMIN_ALLOWED_HOSTS")?
+    let hosts = configured_hosts
         .unwrap_or_else(|| vec!["localhost".into(), "127.0.0.1".into(), "::1".into()]);
     let origins = comma_separated_env("MYGARMIN_ALLOWED_ORIGINS")?.unwrap_or_default();
 
@@ -48,6 +46,19 @@ pub(crate) async fn serve(bind: SocketAddr) -> Result<(), AppError> {
         })
         .await
         .map_err(|_| AppError::Message("MyGarmin HTTP server stopped unexpectedly.".into()))
+}
+
+fn validate_bind(
+    bind: SocketAddr,
+    allow_non_loopback: bool,
+    explicit_host_allowlist: bool,
+) -> Result<(), AppError> {
+    if bind.ip().is_loopback() || (allow_non_loopback && explicit_host_allowlist) {
+        return Ok(());
+    }
+    Err(AppError::Message(
+        "HTTP non-loopback binds require MYGARMIN_ALLOW_NON_LOOPBACK_BIND=1 and an exact MYGARMIN_ALLOWED_HOSTS list. Keep the origin behind a bearer-authenticated gateway.".into(),
+    ))
 }
 
 #[cfg(unix)]
@@ -179,6 +190,16 @@ fn bearer_is_authorized(headers: &axum::http::HeaderMap, expected: &str) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn non_loopback_bind_requires_explicit_host_allowlist_and_opt_in() {
+        let public = "0.0.0.0:18787".parse().unwrap();
+        let loopback = "127.0.0.1:18787".parse().unwrap();
+        assert!(validate_bind(loopback, false, false).is_ok());
+        assert!(validate_bind(public, false, false).is_err());
+        assert!(validate_bind(public, true, false).is_err());
+        assert!(validate_bind(public, true, true).is_ok());
+    }
     use axum::http::{HeaderMap, HeaderValue, header::AUTHORIZATION};
 
     #[test]

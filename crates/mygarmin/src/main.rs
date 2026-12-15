@@ -491,6 +491,7 @@ pub(crate) fn capabilities() -> Value {
         "official_swagger": "https://developer.garmin.com/gc-developer-program/personal/swagger-docs/",
         "implemented": [
             "daily summaries",
+            "single-date user summary",
             "daily summary range (up to 90 days)",
             "locally derived daily trends (steps, movement distance, active calories, resting heart rate, stress, intensity minutes)",
             "adjacent equal-length period comparisons for those same seven daily fields",
@@ -512,6 +513,7 @@ pub(crate) fn capabilities() -> Value {
             "daily heart rate",
             "heart-rate zones",
             "weight measurements for bounded date ranges",
+            "all individual weight entries for bounded date ranges",
             "effective weight goals",
             "fitness age",
             "VO2 max history",
@@ -520,9 +522,10 @@ pub(crate) fn capabilities() -> Value {
             "food logs",
             "menstrual-cycle summary and day view (explicitly requested tool only)"
         ],
-        "documented_but_not_implemented": [
-            "profile settings"
+        "not_exposed_for_privacy": [
+            "profile settings; requested only for connection health and never returned to clients"
         ],
+        "documented_but_not_implemented": [],
         "not_listed_in_reviewed_personal_api_swagger": [
             "personal records",
             "training status/load/readiness",
@@ -660,12 +663,14 @@ enum CacheCommand {
 #[value(rename_all = "kebab-case")]
 enum MetricName {
     DailySummaries,
+    UserSummary,
     Steps,
     Stress,
     Hydration,
     Hrv,
     BodyBattery,
     Weight,
+    WeightEntries,
     HeartRate,
     HeartRateZones,
     FitnessAge,
@@ -707,12 +712,14 @@ impl MetricName {
     fn as_str(self) -> &'static str {
         match self {
             Self::DailySummaries => "daily_summaries",
+            Self::UserSummary => "user_summary",
             Self::Steps => "steps",
             Self::Stress => "stress",
             Self::Hydration => "hydration",
             Self::Hrv => "hrv",
             Self::BodyBattery => "body_battery",
             Self::Weight => "weight",
+            Self::WeightEntries => "weight_entries",
             Self::HeartRate => "heart_rate",
             Self::HeartRateZones => "heart_rate_zones",
             Self::FitnessAge => "fitness_age",
@@ -732,6 +739,7 @@ impl MetricName {
             Self::Hydration | Self::BodyBattery => 31,
             Self::Hrv
             | Self::Weight
+            | Self::WeightEntries
             | Self::Vo2Max
             | Self::SleepSummaries
             | Self::WellnessActivitySummaries
@@ -1185,37 +1193,56 @@ async fn print_query(
     as_json: bool,
     activity_search: Option<ActivitySearch>,
 ) -> Result<(), AppError> {
-    let config = load_config()?;
+    let demo = env::var("MYGARMIN_DEMO").as_deref() == Ok("1");
     let query_date = date.clone().unwrap_or_else(current_date);
-    let (data, cache_info) = mcp::query_for_cli(
-        name,
-        &query_date,
-        id.as_deref(),
-        days,
-        activity_search.as_ref(),
-        config.cache_enabled,
-    )
-    .await?;
+    let (data, cache_info, units) = if demo {
+        let data = if name == "daily_summaries" {
+            let end = NaiveDate::parse_from_str(&query_date, "%Y-%m-%d")
+                .map_err(|_| AppError::Message("Date must use YYYY-MM-DD.".into()))?;
+            mcp::synthetic_daily_summaries(end, days)
+        } else {
+            mcp::demo_response(name).ok_or_else(|| {
+                AppError::Message("This query has no synthetic demo fixture.".into())
+            })?
+        };
+        (data, None, None)
+    } else {
+        let config = load_config()?;
+        let (data, cache_info) = mcp::query_for_cli(
+            name,
+            &query_date,
+            id.as_deref(),
+            days,
+            activity_search.as_ref(),
+            config.cache_enabled,
+        )
+        .await?;
+        (data, Some(cache_info), Some(config.units))
+    };
     let pagination = activity_search
         .as_ref()
         .map(|search| search.pagination(&data));
     let mut output = mcp::response_envelope(
         mcp::requested_period(name, date.as_deref(), id.as_deref(), days),
         data,
-        false,
-        Some(&config.units),
+        demo,
+        units.as_deref(),
     );
-    mcp::annotate_cache(&mut output, cache_info);
+    if let Some(cache_info) = cache_info {
+        mcp::annotate_cache(&mut output, cache_info);
+    }
     if let Some(pagination) = pagination {
         output["pagination"] = pagination;
     }
     if as_json {
         println!("{}", serde_json::to_string_pretty(&output)?);
     } else {
-        println!(
-            "Garmin Connect Personal API\n{}",
-            serde_json::to_string_pretty(&output)?
-        );
+        let label = if demo {
+            "DEMO DATA — synthetic values, not Garmin records."
+        } else {
+            "Garmin Connect Personal API"
+        };
+        println!("{label}\n{}", serde_json::to_string_pretty(&output)?);
     }
     Ok(())
 }
@@ -1450,6 +1477,12 @@ mod tests {
     fn demo_fixture_is_identified_as_synthetic() {
         assert_eq!(demo_daily()["demo"], true);
         assert_eq!(demo_daily()["source"], "synthetic demo data");
+        let weight_entries = mcp::demo_response("weight_entries").unwrap();
+        assert_eq!(weight_entries["demo"], true);
+        assert_eq!(weight_entries["source"], "synthetic demo data");
+        let user_summary = mcp::demo_response("user_summary").unwrap();
+        assert_eq!(user_summary["demo"], true);
+        assert_eq!(user_summary["source"], "synthetic demo data");
         assert!(
             mcp::response_envelope("today".into(), demo_daily(), true, None)["classification"]
                 .as_str()
@@ -1512,6 +1545,12 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .contains(&json!("sleep"))
+        );
+        assert!(
+            capabilities()["implemented"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("single-date user summary"))
         );
         assert!(
             capabilities()["implemented"]

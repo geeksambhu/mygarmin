@@ -15,6 +15,6 @@ Prebuilt platform archives, when available, are published on the [GitHub Release
 
 `mygarmin init` asks for the Garmin API key in a hidden prompt and stores it in the OS credential store. Headless Linux users can use a mode-`0600` secret file through `MYGARMIN_API_KEY_FILE`. See [API key setup](garmin-api-key.md).
 
-Try synthetic data with `mygarmin demo`. Configure a local MCP client to launch `mygarmin serve --stdio`; see the [Claude](claude.md) and [Codex](codex.md) guides. Remote use requires both a random origin bearer secret and an owner-restricted OAuth gateway; the [Cloudflare guide](cloudflare-tunnel.md) describes the deployment topology. The endpoint is loopback-only, and the live external flow has not yet been verified.
+Try synthetic data with `mygarmin demo`, or query a synthetic metric without a config or key using `MYGARMIN_DEMO=1 mygarmin metric weight-entries --days 2 --json`. Configure a local MCP client to launch `mygarmin serve --stdio`; see the [Claude](claude.md) and [Codex](codex.md) guides. Remote use requires both a random origin bearer secret and an owner-restricted OAuth gateway; the [Cloudflare guide](cloudflare-tunnel.md) describes the deployment topology. The endpoint is loopback-only, and the live external flow has not yet been verified.
 
 Three pieces are distinct: the Rust executable accesses Garmin, the Agent Skill supplies safe query guidance, and an MCP client launches or connects to the server. A skills.sh install does not install the executable or connect the assistant.

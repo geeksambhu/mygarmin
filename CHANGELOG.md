@@ -8,6 +8,9 @@
 - Clarify the Cloudflare Portal OAuth/origin-bearer split and the supported loopback Tunnel layout.
 - Add a local-only Garmin activity ZIP export with a required precise-location opt-in, a 64 MiB cap, and private no-overwrite file creation.
 - Add a checksum-verified Pi preparation script and a dedicated Cloudflare Tunnel unit that preserves the existing connector service.
+- Add Garmin's separate individual weight-entry operation (`weight_entries`) for bounded history queries.
+- Expose Garmin's single-date user summary as `user_summary`, separate from the V2 daily-summary response.
+- Allow supported read-only metric CLI queries to run against clearly labelled synthetic fixtures with `MYGARMIN_DEMO=1`, without loading credentials or configuration.
 - Verify the ARM64 container demo and authenticated Streamable HTTP flow on the Raspberry Pi using synthetic data only.
 - Garmin, Cloudflare Portal, and ChatGPT live connections remain unverified.
 

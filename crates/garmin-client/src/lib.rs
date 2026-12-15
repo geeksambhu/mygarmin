@@ -345,6 +345,14 @@ pub async fn endpoint(
                 )
                 .await
         }
+        "user_summary" => {
+            client
+                .get(
+                    "/usersummary-service/usersummary/daily",
+                    &[("calendarDate", &today)],
+                )
+                .await
+        }
         "daily_summaries" => {
             if days == 0 || days > 90 {
                 return Err(AppError::Message(
@@ -377,6 +385,7 @@ pub async fn endpoint(
         | "hrv"
         | "body_battery"
         | "weight"
+        | "weight_entries"
         | "vo2_max"
         | "sleep_summaries"
         | "wellness_activity_summaries"
@@ -447,6 +456,11 @@ pub async fn endpoint(
                             &format!("/weight-service/weight/range/{start}/{end}"),
                             &[("includeAll", "true")],
                         )
+                        .await
+                }
+                "weight_entries" => {
+                    client
+                        .get(&format!("/weight-service/weight/all/{start}/{end}"), &[])
                         .await
                 }
                 "vo2_max" => {
@@ -1023,6 +1037,7 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let expected = [
             "/usersummary-service/v2/dailysummaries?startDate=2026-12-09&endDate=2026-12-15",
+            "/usersummary-service/usersummary/daily?calendarDate=2026-12-15",
             "/usersummary-service/stats/steps/daily/2026-12-09/2026-12-15",
             "/usersummary-service/stats/stress/daily/2026-12-14/2026-12-15",
             "/usersummary-service/stats/hydration/daily/2026-11-15/2026-12-15",
@@ -1030,6 +1045,7 @@ mod tests {
             "/hrv-service/hrv/2026-12-15",
             "/wellness-service/wellness/bodyBattery/reports/daily?startDate=2026-12-14&endDate=2026-12-15",
             "/weight-service/weight/range/2026-12-14/2026-12-15?includeAll=true",
+            "/weight-service/weight/all/2026-12-14/2026-12-15",
             "/wellness-service/wellness/dailyHeartRate?date=2026-12-15",
             "/biometric-service/heartRateZones/v2?generateDefaults=false",
             "/fitnessage-service/fitnessage/v2/2026-12-15?fullHistoryScan=false",
@@ -1095,6 +1111,7 @@ mod tests {
         let date = "2026-12-15";
         for (metric, days, activity_id) in [
             ("daily_summaries", 7, None),
+            ("user_summary", 1, None),
             ("steps", 7, None),
             ("stress", 2, None),
             ("hydration", 31, None),
@@ -1102,6 +1119,7 @@ mod tests {
             ("hrv", 1, None),
             ("body_battery", 2, None),
             ("weight", 2, None),
+            ("weight_entries", 2, None),
             ("heart_rate", 1, None),
             ("heart_rate_zones", 1, None),
             ("fitness_age", 1, None),

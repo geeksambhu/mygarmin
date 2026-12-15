@@ -5,7 +5,8 @@ services:
       context: .
       dockerfile: Dockerfile
     user: "${MYGARMIN_UID:-1000}:${MYGARMIN_GID:-1000}"
-    network_mode: host
+    ports:
+      - "127.0.0.1:${MYGARMIN_HOST_PORT:-18787}:18787"
     read_only: true
     cap_drop:
       - ALL
@@ -21,6 +22,7 @@ services:
       MYGARMIN_API_KEY_FILE: /run/secrets/garmin_api_key
       MYGARMIN_CACHE_KEY_FILE: /run/secrets/cache_encryption_key
       MYGARMIN_HTTP_BEARER_TOKEN_FILE: /run/secrets/http_origin_token
+      MYGARMIN_ALLOW_NON_LOOPBACK_BIND: "1"
       MYGARMIN_ALLOWED_HOSTS: ${MYGARMIN_ALLOWED_HOSTS:-127.0.0.1:18787,localhost:18787}
     volumes:
       - ${MYGARMIN_CONFIG_FILE:-./config.json}:/etc/mygarmin/config.json:ro
@@ -29,7 +31,7 @@ services:
       - garmin_api_key
       - cache_encryption_key
       - http_origin_token
-    command: ["serve", "--http", "--bind", "127.0.0.1:18787"]
+    command: ["serve", "--http", "--bind", "0.0.0.0:18787"]
 
 secrets:
   garmin_api_key:

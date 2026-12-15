@@ -1,6 +1,6 @@
 # Architecture
 
-MyGarmin builds one Rust executable from a small Cargo workspace. The `garmin-client` library owns the fixed-host Personal API client, key exchange, token lifecycle, rate-aware bounded requests, and documented endpoint mapping. The `mygarmin-storage` library owns the encrypted SQLite cache, keyed indexes, migrations, expiry, and purge operations. The `mygarmin` application owns CLI orchestration, configuration/credential handling, MCP tool schemas, response envelopes, stdio transport, and loopback Streamable HTTP authorization.
+MyGarmin builds one Rust executable from a small Cargo workspace. The `garmin-client` library owns the fixed-host Personal API client, key exchange, token lifecycle, rate-aware bounded requests, and documented endpoint mapping. The `mygarmin-storage` library owns the encrypted SQLite cache, keyed indexes, migrations, expiry, and purge operations. The `mygarmin` application owns CLI orchestration, configuration/credential handling, MCP tool schemas, response envelopes, stdio transport, and authenticated Streamable HTTP. HTTP binds to loopback by default; Compose uses a guarded container bind and publishes only on host loopback.
 
 ```mermaid
 flowchart LR

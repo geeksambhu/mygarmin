@@ -4,7 +4,7 @@
 
 Privacy-first Garmin Connect Personal API client, MCP stdio server, CLI, and Agent Skill. MIT licensed. Independent project; not affiliated with or endorsed by Garmin.
 
-> Early preview: this build supports local stdio MCP, an optional loopback Streamable HTTP endpoint, and a limited documented Garmin read surface. It does not implement its own end-user OAuth. A remote deployment must use the documented Cloudflare MCP Portal owner policy plus a separate origin credential, and has not yet been verified against a live ChatGPT account.
+> Early preview: this build supports local stdio MCP, an optional host-loopback Streamable HTTP endpoint, and a limited documented Garmin read surface. Docker Compose also publishes the endpoint only on host loopback. It does not implement its own end-user OAuth. A remote deployment must use the documented Cloudflare MCP Portal owner policy plus a separate origin credential, and has not yet been verified against a live ChatGPT account.
 
 ## What works today
 
