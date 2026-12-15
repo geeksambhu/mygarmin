@@ -17,6 +17,8 @@ struct AuthState {
 pub(crate) struct Garmin {
     client: Client,
     key: SecretString,
+    api_base: String,
+    token_url: String,
     auth: Mutex<AuthState>,
 }
 
@@ -31,6 +33,10 @@ impl std::fmt::Debug for Garmin {
 
 impl Garmin {
     pub(crate) fn new(key: SecretString) -> Result<Self, AppError> {
+        Self::with_urls(key, API.to_owned(), TOKEN_URL.to_owned())
+    }
+
+    fn with_urls(key: SecretString, api_base: String, token_url: String) -> Result<Self, AppError> {
         let client = Client::builder()
             .timeout(Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none())
@@ -39,6 +45,8 @@ impl Garmin {
         Ok(Self {
             client,
             key,
+            api_base,
+            token_url,
             auth: Mutex::new(AuthState {
                 token: None,
                 expires_at: None,
@@ -55,7 +63,7 @@ impl Garmin {
         }
         let response = self
             .client
-            .post(TOKEN_URL)
+            .post(&self.token_url)
             .header(
                 header::AUTHORIZATION,
                 format!("ApiKey {}", self.key.expose_secret()),
@@ -87,7 +95,7 @@ impl Garmin {
         let token = self.token().await?;
         let response = self
             .client
-            .get(format!("{API}{path}"))
+            .get(format!("{}{path}", self.api_base))
             .bearer_auth(token.expose_secret())
             .query(query)
             .send()
@@ -107,7 +115,7 @@ impl Garmin {
             let token = self.token().await?;
             let retry = self
                 .client
-                .get(format!("{API}{path}"))
+                .get(format!("{}{path}", self.api_base))
                 .bearer_auth(token.expose_secret())
                 .query(query)
                 .send()
@@ -234,5 +242,71 @@ pub(crate) async fn endpoint(
                 .await
         }
         _ => Err(AppError::Message("Unknown Garmin tool.".into())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use secrecy::SecretString;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn exchanges_api_key_then_uses_bearer_token() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for request_number in 0..2 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0; 1024];
+                loop {
+                    let count = stream.read(&mut buffer).await.unwrap();
+                    if count == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..count]);
+                    if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let request = String::from_utf8(request).unwrap();
+                let (status, body) = if request_number == 0 {
+                    assert!(request.starts_with("POST /token "));
+                    assert!(
+                        request.contains("authorization: ApiKey synthetic-test-key")
+                            || request.contains("Authorization: ApiKey synthetic-test-key")
+                    );
+                    (
+                        "200 OK",
+                        r#"{"access_token":"synthetic-access-token","expires_in":86400}"#,
+                    )
+                } else {
+                    assert!(request.starts_with("GET /daily "));
+                    assert!(
+                        request.contains("authorization: Bearer synthetic-access-token")
+                            || request.contains("Authorization: Bearer synthetic-access-token")
+                    );
+                    ("200 OK", r#"{"steps":42}"#)
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+
+        let base = format!("http://{address}");
+        let client = Garmin::with_urls(
+            SecretString::from("synthetic-test-key"),
+            base.clone(),
+            format!("{base}/token"),
+        )
+        .unwrap();
+        let response = client.get("/daily", &[]).await.unwrap();
+        assert_eq!(response, serde_json::json!({"steps": 42}));
+        server.await.unwrap();
     }
 }
