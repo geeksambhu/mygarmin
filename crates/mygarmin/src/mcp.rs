@@ -1,9 +1,10 @@
+use crate::analytics::{DailyMetric, summarize};
 use crate::parse_date;
 use crate::{
     AppError, Garmin, capabilities, current_date, demo_daily, load_api_key, load_config,
     redact_location_in_place,
 };
-use chrono::Utc;
+use chrono::{NaiveDate, Utc};
 use garmin_client::{ActivitySearch, endpoint, menstrual_endpoint};
 use rmcp::schemars::JsonSchema;
 use rmcp::{
@@ -53,6 +54,52 @@ impl ServerHandler for MyGarmin {
 struct DateArgs {
     /// Local Garmin calendar date in YYYY-MM-DD format. Omit for today.
     date: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct DailySummaryRangeArgs {
+    /// Inclusive start date in YYYY-MM-DD, using the configured local calendar.
+    start_date: Option<String>,
+    /// Inclusive end date in YYYY-MM-DD. Omit for today in the configured timezone.
+    end_date: Option<String>,
+    /// Number of inclusive calendar days ending on end_date. Defaults to 7; cannot be combined with start_date.
+    days: Option<u16>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct TrendArgs {
+    /// Allowlisted daily measurement to summarize.
+    metric: TrendMetric,
+    /// End date in YYYY-MM-DD using the configured local calendar. Omit for today.
+    end_date: Option<String>,
+    /// Inclusive history window; choose 7, 14, 28, or 90 days. Defaults to 28.
+    days: Option<u16>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum TrendMetric {
+    Steps,
+    MovementDistance,
+    ActiveKilocalories,
+    RestingHeartRate,
+    AverageStressLevel,
+    ModerateIntensityMinutes,
+    VigorousIntensityMinutes,
+}
+
+impl TrendMetric {
+    fn metric(self) -> DailyMetric {
+        match self {
+            Self::Steps => DailyMetric::Steps,
+            Self::MovementDistance => DailyMetric::MovementDistance,
+            Self::ActiveKilocalories => DailyMetric::ActiveKilocalories,
+            Self::RestingHeartRate => DailyMetric::RestingHeartRate,
+            Self::AverageStressLevel => DailyMetric::AverageStressLevel,
+            Self::ModerateIntensityMinutes => DailyMetric::ModerateIntensityMinutes,
+            Self::VigorousIntensityMinutes => DailyMetric::VigorousIntensityMinutes,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -211,6 +258,70 @@ impl MyGarmin {
     ) -> Result<CallToolResult, McpError> {
         let date = parse_date(args.date).map_err(mcp_error)?;
         tool_result(self, "daily_summary", Some(&date), None, 1, None).await
+    }
+
+    #[tool(
+        name = "get_daily_summaries",
+        description = "Get Garmin's documented V2 daily summaries for an inclusive date range of up to 90 calendar days. Responses preserve Garmin's documented data array and fields; availability depends on account and device sync.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn get_daily_summaries(
+        &self,
+        Parameters(args): Parameters<DailySummaryRangeArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let (end_date, days) = daily_summary_range(args)?;
+        tool_result(self, "daily_summaries", Some(&end_date), None, days, None).await
+    }
+
+    #[tool(
+        name = "get_trends",
+        description = "Calculate deterministic summaries for allowlisted Garmin daily measurements. Returns the observed sample count, coverage, missing dates, mean, range, and first-half versus second-half change; it never imputes missing values or recreates Garmin scores.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn get_trends(
+        &self,
+        Parameters(args): Parameters<TrendArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let days = args.days.unwrap_or(28);
+        if !matches!(days, 7 | 14 | 28 | 90) {
+            return Err(McpError::invalid_params(
+                "days must be one of 7, 14, 28, or 90",
+                None,
+            ));
+        }
+        let end_date = parse_date(args.end_date).map_err(mcp_error)?;
+        let end = NaiveDate::parse_from_str(&end_date, "%Y-%m-%d")
+            .map_err(|_| McpError::invalid_params("end_date must use YYYY-MM-DD", None))?;
+        let start = end
+            .checked_sub_signed(chrono::Duration::days(i64::from(days - 1)))
+            .ok_or_else(|| McpError::invalid_params("date range is out of bounds", None))?;
+        let demo = env::var("MYGARMIN_DEMO").as_deref() == Ok("1");
+        let records = if demo {
+            synthetic_daily_summaries(end, days)
+        } else {
+            load_config().map_err(mcp_error)?;
+            let client = self.client().await.map_err(mcp_error)?;
+            endpoint(&client, "daily_summaries", &end_date, None, days, None)
+                .await
+                .map_err(mcp_error)?
+        };
+        let analytics = summarize(&records, args.metric.metric(), start, end);
+        Ok(CallToolResult::structured(json!({
+            "requested_period": format!("{start}..{end}"),
+            "source": if demo { "synthetic demonstration data" } else { "Garmin Connect Personal API" },
+            "retrieved_at_utc": Utc::now().to_rfc3339(),
+            "classification": if demo { "Synthetic derived example; not a Garmin API response" } else { "Locally derived from Garmin-reported daily fields" },
+            "demo": demo,
+            "analytics": analytics
+        })))
     }
 
     #[tool(
@@ -414,6 +525,61 @@ fn mcp_error(error: impl std::fmt::Display) -> McpError {
     McpError::internal_error(error.to_string(), None)
 }
 
+fn daily_summary_range(args: DailySummaryRangeArgs) -> Result<(String, u16), McpError> {
+    let end_date = parse_date(args.end_date).map_err(mcp_error)?;
+    let end = NaiveDate::parse_from_str(&end_date, "%Y-%m-%d")
+        .map_err(|_| McpError::invalid_params("end_date must use YYYY-MM-DD", None))?;
+    let days = if let Some(start_date) = args.start_date {
+        if args.days.is_some() {
+            return Err(McpError::invalid_params(
+                "Use start_date with end_date, or days with end_date, but not both.",
+                None,
+            ));
+        }
+        let start_date = parse_date(Some(start_date)).map_err(mcp_error)?;
+        let start = NaiveDate::parse_from_str(&start_date, "%Y-%m-%d")
+            .map_err(|_| McpError::invalid_params("start_date must use YYYY-MM-DD", None))?;
+        let inclusive_days = end.signed_duration_since(start).num_days() + 1;
+        u16::try_from(inclusive_days)
+            .ok()
+            .filter(|days| (1..=90).contains(days))
+            .ok_or_else(|| {
+                McpError::invalid_params(
+                    "The inclusive date range must be 1 through 90 calendar days and start_date must not follow end_date.",
+                    None,
+                )
+            })?
+    } else {
+        let days = args.days.unwrap_or(7);
+        if !(1..=90).contains(&days) {
+            return Err(McpError::invalid_params(
+                "days must be between 1 and 90",
+                None,
+            ));
+        }
+        days
+    };
+    Ok((end_date, days))
+}
+
+pub(crate) fn synthetic_daily_summaries(end: NaiveDate, days: u16) -> Value {
+    let rows: Vec<Value> = (0..days)
+        .rev()
+        .map(|offset| {
+            let date = end - chrono::Duration::days(i64::from(offset));
+            json!({
+                "calendarDate": date.to_string(),
+                "movement": {"steps": {"value": 6000 + i64::from(offset) * 200, "distanceInMeters": 4500 + i64::from(offset) * 150}},
+                "calories": {"burnedActive": 420 + i64::from(offset) * 8},
+                "heartRate": {"restingValue": 56 + i64::from(offset % 4)},
+                "stress": {"avgLevel": 28 + i64::from(offset % 9)},
+                "intensityMinutes": {"moderate": 22 + i64::from(offset % 15), "vigorous": 8 + i64::from(offset % 7)}
+            })
+        })
+        .collect();
+    json!({"data": rows})
+}
+
 async fn tool_result(
     server: &MyGarmin,
     name: &str,
@@ -423,17 +589,23 @@ async fn tool_result(
     activity_search: Option<ActivitySearch>,
 ) -> Result<CallToolResult, McpError> {
     let demo = env::var("MYGARMIN_DEMO").as_deref() == Ok("1");
+    let query_date = date.map(str::to_owned).unwrap_or_else(current_date);
     let configured_units = if demo {
         None
     } else {
         Some(load_config().map_err(mcp_error)?.units)
     };
     let data = if demo {
-        demo_response(name)
-            .ok_or_else(|| McpError::invalid_params("This tool has no demo fixture", None))?
+        if name == "daily_summaries" {
+            let end = NaiveDate::parse_from_str(&query_date, "%Y-%m-%d")
+                .map_err(|_| McpError::invalid_params("date must use YYYY-MM-DD", None))?;
+            synthetic_daily_summaries(end, days)
+        } else {
+            demo_response(name)
+                .ok_or_else(|| McpError::invalid_params("This tool has no demo fixture", None))?
+        }
     } else {
         let client = server.client().await.map_err(mcp_error)?;
-        let query_date = date.map(str::to_owned).unwrap_or_else(current_date);
         let mut value = endpoint(
             &client,
             name,
@@ -474,6 +646,16 @@ pub(crate) fn requested_period(
         "daily_summary" | "sleep" | "heart_rate" | "heart_rate_zones" | "fitness_age"
         | "menstrual_summary" | "menstrual_day_view" => {
             date.map(str::to_owned).unwrap_or_else(current_date)
+        }
+        "daily_summaries" => {
+            let Some(end) = date.and_then(|date| NaiveDate::parse_from_str(date, "%Y-%m-%d").ok())
+            else {
+                return format!("last_{days}_calendar_days");
+            };
+            let start = end
+                .checked_sub_signed(chrono::Duration::days(i64::from(days.saturating_sub(1))))
+                .unwrap_or(end);
+            format!("{start}..{end}")
         }
         "steps"
         | "stress"
@@ -522,6 +704,9 @@ fn demo_response(name: &str) -> Option<Value> {
         "sleep" => {
             json!({"demo":true,"date":"2026-06-17","sleepDurationSeconds":27900,"sleepScore":82,"stages":{"deepSeconds":5400,"lightSeconds":14400,"remSeconds":6000,"awakeSeconds":1200},"source":"synthetic demo data"})
         }
+        "daily_summaries" => {
+            json!({"demo":true,"data":[{"calendarDate":"2026-06-16","sample":"synthetic daily summary; not a Garmin response"},{"calendarDate":"2026-06-17","sample":"synthetic daily summary; not a Garmin response"}],"source":"synthetic demo data"})
+        }
         "activities" => {
             json!({"demo":true,"activities":[{"activityId":"9001001","activityType":"running","distanceMeters":5000,"durationSeconds":1530,"averageHeartRateBpm":148}],"source":"synthetic demo data"})
         }
@@ -562,4 +747,66 @@ pub(crate) async fn serve_stdio() -> Result<(), AppError> {
         .await
         .map_err(|error| AppError::Message(format!("MCP stdio server stopped: {error}")))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn daily_summary_range_accepts_inclusive_dates_and_bounded_days() {
+        let (end, days) = daily_summary_range(DailySummaryRangeArgs {
+            start_date: Some("2026-12-01".into()),
+            end_date: Some("2026-12-07".into()),
+            days: None,
+        })
+        .unwrap();
+        assert_eq!(end, "2026-12-07");
+        assert_eq!(days, 7);
+
+        let (end, days) = daily_summary_range(DailySummaryRangeArgs {
+            start_date: None,
+            end_date: Some("2026-12-07".into()),
+            days: Some(90),
+        })
+        .unwrap();
+        assert_eq!(end, "2026-12-07");
+        assert_eq!(days, 90);
+    }
+
+    #[test]
+    fn daily_summary_range_rejects_reversed_oversized_and_conflicting_inputs() {
+        for args in [
+            DailySummaryRangeArgs {
+                start_date: Some("2026-12-08".into()),
+                end_date: Some("2026-12-07".into()),
+                days: None,
+            },
+            DailySummaryRangeArgs {
+                start_date: Some("2026-01-01".into()),
+                end_date: Some("2026-12-07".into()),
+                days: None,
+            },
+            DailySummaryRangeArgs {
+                start_date: Some("2026-12-01".into()),
+                end_date: Some("2026-12-07".into()),
+                days: Some(7),
+            },
+            DailySummaryRangeArgs {
+                start_date: None,
+                end_date: Some("2026-12-07".into()),
+                days: Some(91),
+            },
+        ] {
+            assert!(daily_summary_range(args).is_err());
+        }
+    }
+
+    #[test]
+    fn daily_summary_period_reports_the_inclusive_range() {
+        assert_eq!(
+            requested_period("daily_summaries", Some("2026-12-07"), None, 7),
+            "2026-12-01..2026-12-07"
+        );
+    }
 }

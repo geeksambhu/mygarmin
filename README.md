@@ -20,11 +20,12 @@ Privacy-first Garmin Connect Personal API client, MCP stdio server, CLI, and Age
 Install Rust 2024 toolchain, then:
 
 ```sh
-cargo install --git https://github.com/geeksambhu/mygarmin --tag v0.1.0-alpha.7 --locked mygarmin
+cargo install --git https://github.com/geeksambhu/mygarmin --tag v0.1.0-alpha.8 --locked mygarmin
 mygarmin init
 mygarmin doctor
 mygarmin today --json
 mygarmin metric vo2-max --days 28 --json
+mygarmin trends resting-heart-rate --days 28 --json
 mygarmin activities --days 7 --limit 20 --activity-type running --json
 ```
 
@@ -34,13 +35,14 @@ Try synthetic output without credentials:
 
 ```sh
 cargo run -p mygarmin -- demo
+MYGARMIN_DEMO=1 mygarmin trends steps --days 7 --json
 ```
 
 ## MCP clients
 
 Run `mygarmin serve --stdio` from an MCP-compatible client. See [Codex](docs/codex.md) and [Claude](docs/claude.md). For a secured self-hosted remote setup, `mygarmin serve --http` binds to loopback and requires an origin secret; see the [Cloudflare design and current verification status](docs/cloudflare-tunnel.md). Do not expose the origin listener directly.
 
-Tools: `get_connection_status`, `get_capabilities`, `get_daily_summary`, `get_sleep`, `get_activities`, `get_activity`, `get_activity_workouts`, `get_activity_types`, `get_health_metrics`, and the explicit `get_menstrual_health` tool for cycle queries.
+Tools: `get_connection_status`, `get_capabilities`, `get_daily_summary`, `get_daily_summaries`, `get_trends`, `get_sleep`, `get_activities`, `get_activity`, `get_activity_workouts`, `get_activity_types`, `get_health_metrics`, and the explicit `get_menstrual_health` tool for cycle queries. `get_trends` computes local descriptive summaries for seven documented daily fields and reports coverage and missing dates; see [analytics formulas](docs/analytics.md).
 
 ## Agent Skill
 

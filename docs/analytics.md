@@ -1,3 +1,23 @@
 # Analytics
 
-This preview performs no health or training analytics. It returns documented Garmin JSON for the assistant to interpret. Do not call assistant estimates official Garmin metrics. A future analytics layer must publish formulas, source fields, sample counts, missing-data handling, timezone behavior, and distinguish observed values from estimates. Medical diagnoses, injury predictions, and clinical claims are out of scope.
+# Local analytics
+
+`get_trends` computes a small set of deterministic summaries locally from Garmin's documented V2 daily summary fields. It does not persist records or call another AI service. Garmin-provided scores remain raw Garmin values; no Garmin score is recreated.
+
+Supported observed fields and units:
+
+| Trend metric | Garmin V2 field | Unit |
+|---|---|---|
+| `steps` | `movement.steps.value` | steps |
+| `movement_distance` | `movement.steps.distanceInMeters` | meters |
+| `active_kilocalories` | `calories.burnedActive` | kilocalories |
+| `resting_heart_rate` | `heartRate.restingValue` | beats per minute |
+| `average_stress_level` | `stress.avgLevel` | Garmin stress level |
+| `moderate_intensity_minutes` | `intensityMinutes.moderate` | minutes |
+| `vigorous_intensity_minutes` | `intensityMinutes.vigorous` | minutes |
+
+For a requested inclusive range, the tool reports the arithmetic mean, minimum, maximum, and daily observations. Missing dates or missing metric fields are excluded from calculations, reported explicitly, and never treated as zero. Coverage is `observed values / requested calendar days`. The comparison splits the requested calendar window into two halves and reports each half's observed mean, the second-half-minus-first-half difference, and percent change when the first-half mean is nonzero. It reports sample size and does not remove outliers or claim statistical significance.
+
+Garmin's Swagger says `heartRate.restingValue` is resting heart rate, or the absolute minimum when a resting value is unavailable. Results carry that interpretation note. Periods are local calendar dates resolved with the configured IANA timezone; the API rows keep Garmin's `calendarDate`. The requested date range is capped at 90 days locally. A current day may be incomplete.
+
+These are descriptive summaries, not medical advice, diagnoses, injury predictions, or training recommendations. They do not claim causal relationships or clinical validity. The Swagger schema and the [official Garmin Personal API client's date-range wrapper](https://github.com/garmin/connect-personal-api-python) were checked when choosing source paths. See [metric coverage](metrics.md) for unsupported data and account/device availability limits.

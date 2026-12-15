@@ -4,7 +4,7 @@ Coverage describes this code, not what any account or device records. The Garmin
 
 | Category / operation | Official API evidence | MyGarmin status |
 |---|---|---|
-| Daily summary | `GET /usersummary-service/v2/dailysummaries` | Implemented for a local calendar date. |
+| Daily summary | `GET /usersummary-service/v2/dailysummaries` | Implemented for one local calendar date and inclusive ranges up to 90 days. The V2 response is preserved as Garmin documents it, including its `data` array. |
 | Sleep and stages | `GET /sleep-service/sleep/dailySleep` | Implemented for a local date. Garmin assigns record dates; this is often the wake date. |
 | Activity search | `GET /activitylist-service/activities/search/activities` | Implemented with 1–100 records per page, zero-based offset up to 10000, and optional Garmin activity type/subtype filters for a 1–90 day date range. Responses report returned count and a next offset only when the page is full and the offset remains within the local bound. |
 | Activity details | `GET /activity-service/activity/{activityId}` | Implemented for numeric activity IDs. Recognized GPS, route, location, and device identifiers are removed. |
@@ -28,9 +28,11 @@ Coverage describes this code, not what any account or device records. The Garmin
 | Menstrual cycle summary and day view | `GET /periodichealth-service/menstrualcycle/summary/{calendarDate}` and `/dayview/{calendarDate}?todayDate={todayDate}` | Implemented behind a dedicated sensitive MCP tool. It should be called only when the user explicitly asks for cycle information, never as part of a general health summary. |
 | Profile, activity FIT downloads, personal records | Listed in the official Personal Swagger | Documented, not implemented by this version. |
 | Training readiness/status/load, training calendar/plans, race predictions, activity streams, strength exercise sets | Swagger coverage varies by operation; do not infer support from endpoint names | Not implemented or not independently verified. |
-| Optional user file imports / locally derived metrics | Not implemented | Not available. |
+| Local descriptive trends | Derived only from the listed daily summary fields in [analytics docs](analytics.md) | Implemented for seven allowlisted fields and 7/14/28/90-day windows; other local metrics and file imports are not implemented. |
 
-Implemented output preserves Garmin's response payload under `data`; envelope metadata identifies source, query period, retrieval time, configured display units, and limits. `values_converted` is false: measurements remain in Garmin's original units. It does not claim data freshness at Garmin's origin because the implemented operations do not expose a verified sync timestamp in this client. Demo fixtures for added metrics are generic synthetic markers, not copies of Garmin response schemas. No local Garmin score formulas or health diagnoses exist.
+Raw query output preserves Garmin's response payload under `data`; envelope metadata identifies source, query period, retrieval time, configured display units, and limits. `values_converted` is false: measurements remain in Garmin's original units. It does not claim data freshness at Garmin's origin because the implemented operations do not expose a verified sync timestamp in this client. Demo values are synthetic and marked; daily range demo rows follow the documented field structure but are not Garmin records. No local Garmin score formulas or health diagnoses exist.
+
+Use MCP `get_daily_summaries` with either inclusive `start_date` and `end_date`, or `end_date` and `days` (1–90). The CLI equivalent is `mygarmin metric daily-summaries --date YYYY-MM-DD --days 7`. This operation preserves Garmin's V2 `data` array and grouped measurements; it does not infer a measurement when Garmin omits a field.
 
 The 90-day cap for added history operations is a local request bound, not a claim about Garmin's own maximum. Ordinary activity tools continue to remove recognized location and device identifiers. No import/export or precise location tool is provided.
 

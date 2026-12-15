@@ -299,6 +299,8 @@ mod tests {
             "get_activity_types",
             "get_menstrual_health",
             "get_capabilities",
+            "get_daily_summaries",
+            "get_trends",
         ] {
             assert!(
                 tools.iter().any(|tool| tool["name"] == expected),

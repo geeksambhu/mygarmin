@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-alpha.8
+
+- Add an inclusive daily summary range query for up to 90 days to the MCP server and CLI.
+- Add deterministic local trends for seven fields in Garmin's documented V2 daily summary schema, including sample size, coverage, missing dates, and comparison between the first and second halves of the range.
+- Keep trend calculations explicit about source fields, units, and missing-data behavior; do not recreate Garmin scores or impute zeros.
+- Add credential-free synthetic trend demos and tests. Live Garmin, Cloudflare Portal, and ChatGPT remain unverified.
+
 ## 0.1.0-alpha.7
 
 - Add bounded activity pagination and optional activity type/subtype filters to the CLI and MCP tool.

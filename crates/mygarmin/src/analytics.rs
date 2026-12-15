@@ -1,0 +1,206 @@
+use chrono::{Duration, NaiveDate};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum DailyMetric {
+    Steps,
+    MovementDistance,
+    ActiveKilocalories,
+    RestingHeartRate,
+    AverageStressLevel,
+    ModerateIntensityMinutes,
+    VigorousIntensityMinutes,
+}
+
+impl DailyMetric {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Steps => "steps",
+            Self::MovementDistance => "movement_distance_meters",
+            Self::ActiveKilocalories => "active_kilocalories",
+            Self::RestingHeartRate => "resting_heart_rate_bpm",
+            Self::AverageStressLevel => "average_stress_level",
+            Self::ModerateIntensityMinutes => "moderate_intensity_minutes",
+            Self::VigorousIntensityMinutes => "vigorous_intensity_minutes",
+        }
+    }
+
+    fn source_path(self) -> &'static str {
+        match self {
+            Self::Steps => "movement.steps.value",
+            Self::MovementDistance => "movement.steps.distanceInMeters",
+            Self::ActiveKilocalories => "calories.burnedActive",
+            Self::RestingHeartRate => "heartRate.restingValue",
+            Self::AverageStressLevel => "stress.avgLevel",
+            Self::ModerateIntensityMinutes => "intensityMinutes.moderate",
+            Self::VigorousIntensityMinutes => "intensityMinutes.vigorous",
+        }
+    }
+
+    fn unit(self) -> &'static str {
+        match self {
+            Self::Steps => "steps",
+            Self::MovementDistance => "meters",
+            Self::ActiveKilocalories => "kilocalories",
+            Self::RestingHeartRate => "beats_per_minute",
+            Self::AverageStressLevel => "Garmin stress level",
+            Self::ModerateIntensityMinutes | Self::VigorousIntensityMinutes => "minutes",
+        }
+    }
+
+    fn value(self, row: &Value) -> Option<f64> {
+        let mut current = row;
+        for part in self.source_path().split('.') {
+            current = current.get(part)?;
+        }
+        let value = current.as_f64()?;
+        value.is_finite().then_some(value)
+    }
+}
+
+pub(crate) fn summarize(
+    response: &Value,
+    metric: DailyMetric,
+    start: NaiveDate,
+    end: NaiveDate,
+) -> Value {
+    let expected_days = end.signed_duration_since(start).num_days() + 1;
+    if expected_days <= 0 {
+        return json!({"error":"invalid date range"});
+    }
+
+    let mut measurements = BTreeMap::new();
+    if let Some(rows) = response.get("data").and_then(Value::as_array) {
+        for row in rows {
+            let Some(date) = row.get("calendarDate").and_then(Value::as_str) else {
+                continue;
+            };
+            let Ok(date) = NaiveDate::parse_from_str(date, "%Y-%m-%d") else {
+                continue;
+            };
+            if date < start || date > end {
+                continue;
+            }
+            if let Some(value) = metric.value(row) {
+                measurements.insert(date, value);
+            }
+        }
+    }
+
+    let expected_count = expected_days as usize;
+    let observations: Vec<_> = measurements
+        .iter()
+        .map(|(date, value)| (*date, *value))
+        .collect();
+    let values: Vec<f64> = observations.iter().map(|(_, value)| *value).collect();
+    let overall_mean = mean(&values);
+    let midpoint = start + Duration::days(expected_days / 2);
+    let first_half: Vec<f64> = observations
+        .iter()
+        .filter(|(date, _)| *date < midpoint)
+        .map(|(_, value)| *value)
+        .collect();
+    let second_half: Vec<f64> = observations
+        .iter()
+        .filter(|(date, _)| *date >= midpoint)
+        .map(|(_, value)| *value)
+        .collect();
+    let first_mean = mean(&first_half);
+    let second_mean = mean(&second_half);
+    let delta = first_mean
+        .zip(second_mean)
+        .map(|(first, second)| second - first);
+    let percent_change = first_mean
+        .filter(|first| *first != 0.0)
+        .zip(second_mean)
+        .map(|(first, second)| (second - first) / first * 100.0);
+    let missing_dates: Vec<String> = (0..expected_days)
+        .filter_map(|offset| {
+            let date = start + Duration::days(offset);
+            (!measurements.contains_key(&date)).then(|| date.to_string())
+        })
+        .collect();
+    let coverage = observations.len() as f64 / expected_count as f64;
+    let warnings = if observations.is_empty() {
+        vec!["Garmin returned no observations for this metric and period.".to_owned()]
+    } else if observations.len() < expected_count {
+        vec![
+            "The average uses observed days only; missing dates are not treated as zero."
+                .to_owned(),
+        ]
+    } else {
+        Vec::new()
+    };
+
+    json!({
+        "metric": metric.name(),
+        "unit": metric.unit(),
+        "source_fields": metric.source_path(),
+        "measurement_note": if matches!(metric, DailyMetric::RestingHeartRate) { "Garmin documents restingValue as resting heart rate, or the absolute minimum if a resting value is unavailable." } else { "Observed Garmin daily field; availability and completeness depend on device and sync state." },
+        "formula": "arithmetic mean of available daily values; missing dates are excluded, not imputed",
+        "period": {"start_date": start.to_string(), "end_date": end.to_string()},
+        "expected_days": expected_count,
+        "sample_count": observations.len(),
+        "coverage_fraction": coverage,
+        "missing_dates": missing_dates,
+        "mean": overall_mean,
+        "minimum": values.iter().copied().reduce(f64::min),
+        "maximum": values.iter().copied().reduce(f64::max),
+        "first_half_mean": first_mean,
+        "second_half_mean": second_mean,
+        "second_half_minus_first_half": delta,
+        "second_half_percent_change": percent_change,
+        "daily_observations": observations.iter().map(|(date, value)| json!({"date":date.to_string(),"value":value})).collect::<Vec<_>>(),
+        "warnings": warnings
+    })
+}
+
+fn mean(values: &[f64]) -> Option<f64> {
+    (!values.is_empty()).then(|| {
+        values.iter().enumerate().fold(0.0, |mean, (index, value)| {
+            mean + (value - mean) / (index + 1) as f64
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trend_uses_official_fields_and_excludes_missing_days() {
+        let response = json!({"data":[
+            {"calendarDate":"2026-01-01","movement":{"steps":{"value":1000}}},
+            {"calendarDate":"2026-01-02","movement":{"steps":{"value":null}}},
+            {"calendarDate":"2026-01-03","movement":{"steps":{"value":3000}}},
+            {"calendarDate":"2026-01-04","movement":{"steps":{"value":5000}}}
+        ]});
+        let result = summarize(
+            &response,
+            DailyMetric::Steps,
+            NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            NaiveDate::from_ymd_opt(2026, 1, 4).unwrap(),
+        );
+        assert_eq!(result["sample_count"], 3);
+        assert_eq!(result["expected_days"], 4);
+        assert_eq!(result["missing_dates"][0], "2026-01-02");
+        assert_eq!(result["mean"], 3000.0);
+        assert_eq!(result["second_half_minus_first_half"], 3000.0);
+        assert!(result["formula"].as_str().unwrap().contains("not imputed"));
+    }
+
+    #[test]
+    fn trend_reports_empty_period_without_fabricating_zeroes() {
+        let result = summarize(
+            &json!({"data":[]}),
+            DailyMetric::RestingHeartRate,
+            NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            NaiveDate::from_ymd_opt(2026, 1, 2).unwrap(),
+        );
+        assert_eq!(result["sample_count"], 0);
+        assert!(result["mean"].is_null());
+        assert_eq!(result["missing_dates"].as_array().unwrap().len(), 2);
+        assert!(!result["warnings"].as_array().unwrap().is_empty());
+    }
+}

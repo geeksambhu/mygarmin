@@ -797,7 +797,7 @@ dependencies = [
 
 [[package]]
 name = "garmin-client"
-version = "0.1.0-alpha.7"
+version = "0.1.0-alpha.8"
 dependencies = [
  "chrono",
  "reqwest",
@@ -1302,7 +1302,7 @@ dependencies = [
 
 [[package]]
 name = "mygarmin"
-version = "0.1.0-alpha.7"
+version = "0.1.0-alpha.8"
 dependencies = [
  "axum",
  "chrono",

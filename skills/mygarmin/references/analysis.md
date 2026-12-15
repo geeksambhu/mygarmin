@@ -1,5 +1,7 @@
 # Analysis patterns
 
-Use observed Garmin values without relabeling them. For comparisons, use matching local calendar periods and the same units. Report the number of observations and note partial days or stale sync. The current preview does not calculate rolling baselines or training analytics; use only calculations the assistant can explain and label as locally derived.
+Prefer `get_trends` for allowlisted daily steps, movement distance, active calories, resting heart rate, stress level, or intensity minutes. It reports the arithmetic mean of observed days, sample count, coverage, missing dates, range, and a first-half versus second-half comparison. Missing values are excluded, not treated as zero. The resting heart-rate field can contain Garmin's absolute minimum when a resting value is unavailable; preserve the tool's interpretation note.
+
+For other fields, compare matching local calendar periods and units, report the actual observation count, and label any assistant-side calculation as derived. Note that today's data can be partial and the API result may not include Garmin's latest device sync time. Do not infer an official Garmin score from raw fields.
 
 Do not calculate medical conclusions, injury risk, or official Garmin scores from unrelated fields.

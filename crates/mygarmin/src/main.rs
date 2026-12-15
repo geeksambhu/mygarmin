@@ -11,8 +11,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod analytics;
 mod http;
 mod mcp;
+use analytics::{DailyMetric, summarize};
 pub(crate) use garmin_client::Garmin;
 
 #[derive(Debug, thiserror::Error)]
@@ -264,6 +266,8 @@ pub(crate) fn capabilities() -> Value {
         "official_swagger": "https://developer.garmin.com/gc-developer-program/personal/swagger-docs/",
         "implemented": [
             "daily summaries",
+            "daily summary range (up to 90 days)",
+            "locally derived daily trends (steps, movement distance, active calories, resting heart rate, stress, intensity minutes)",
             "sleep",
             "sleep date-range summaries",
             "activity search",
@@ -292,6 +296,12 @@ pub(crate) fn capabilities() -> Value {
             "personal records",
             "training status/load/readiness"
         ],
+        "local_analytics": {
+            "supported": ["steps", "movement_distance_meters", "active_kilocalories", "resting_heart_rate_bpm", "average_stress_level", "moderate_intensity_minutes", "vigorous_intensity_minutes"],
+            "periods_days": [7, 14, 28, 90],
+            "missing_values": "excluded from calculations and reported; never imputed as zero",
+            "garmin_scores_recreated": false
+        },
         "not_asserted_as_available": [
             "training readiness",
             "training status",
@@ -359,6 +369,18 @@ enum CommandKind {
         #[arg(long)]
         json: bool,
     },
+    /// Summarize an allowlisted Garmin daily measurement using local arithmetic.
+    Trends {
+        #[arg(value_enum)]
+        metric: TrendMetricName,
+        #[arg(long)]
+        date: Option<String>,
+        /// Inclusive window: 7, 14, 28, or 90 calendar days.
+        #[arg(long, default_value_t = 28)]
+        days: u16,
+        #[arg(long)]
+        json: bool,
+    },
     Auth {
         #[command(subcommand)]
         command: AuthCommand,
@@ -392,6 +414,7 @@ enum CacheCommand {
 #[derive(Debug, Clone, Copy, ValueEnum)]
 #[value(rename_all = "kebab-case")]
 enum MetricName {
+    DailySummaries,
     Steps,
     Stress,
     Hydration,
@@ -409,9 +432,36 @@ enum MetricName {
     FoodLogs,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+#[value(rename_all = "kebab-case")]
+enum TrendMetricName {
+    Steps,
+    MovementDistance,
+    ActiveKilocalories,
+    RestingHeartRate,
+    AverageStressLevel,
+    ModerateIntensityMinutes,
+    VigorousIntensityMinutes,
+}
+
+impl TrendMetricName {
+    fn metric(self) -> DailyMetric {
+        match self {
+            Self::Steps => DailyMetric::Steps,
+            Self::MovementDistance => DailyMetric::MovementDistance,
+            Self::ActiveKilocalories => DailyMetric::ActiveKilocalories,
+            Self::RestingHeartRate => DailyMetric::RestingHeartRate,
+            Self::AverageStressLevel => DailyMetric::AverageStressLevel,
+            Self::ModerateIntensityMinutes => DailyMetric::ModerateIntensityMinutes,
+            Self::VigorousIntensityMinutes => DailyMetric::VigorousIntensityMinutes,
+        }
+    }
+}
+
 impl MetricName {
     fn as_str(self) -> &'static str {
         match self {
+            Self::DailySummaries => "daily_summaries",
             Self::Steps => "steps",
             Self::Stress => "stress",
             Self::Hydration => "hydration",
@@ -432,6 +482,7 @@ impl MetricName {
 
     fn max_days(self) -> u16 {
         match self {
+            Self::DailySummaries => 90,
             Self::Steps | Self::Stress => 28,
             Self::Hydration | Self::BodyBattery => 31,
             Self::Hrv
@@ -534,6 +585,51 @@ async fn run() -> Result<(), AppError> {
             )
             .await?
         }
+        CommandKind::Trends {
+            metric,
+            date,
+            days,
+            json: as_json,
+        } => {
+            if !matches!(days, 7 | 14 | 28 | 90) {
+                return Err(AppError::Message(
+                    "--days must be one of 7, 14, 28, or 90.".into(),
+                ));
+            }
+            let end_date = parse_date(date)?;
+            let end = NaiveDate::parse_from_str(&end_date, "%Y-%m-%d")
+                .map_err(|_| AppError::Message("Date must use YYYY-MM-DD.".into()))?;
+            let start = end
+                .checked_sub_signed(chrono::Duration::days(i64::from(days - 1)))
+                .ok_or_else(|| {
+                    AppError::Message("Date range is outside supported range.".into())
+                })?;
+            let demo = env::var("MYGARMIN_DEMO").as_deref() == Ok("1");
+            let records = if demo {
+                mcp::synthetic_daily_summaries(end, days)
+            } else {
+                load_config()?;
+                let client = Garmin::new(load_api_key()?)?;
+                endpoint(&client, "daily_summaries", &end_date, None, days, None).await?
+            };
+            let analytics = summarize(&records, metric.metric(), start, end);
+            let output = json!({
+                "requested_period": {"start_date": start.to_string(), "end_date": end.to_string()},
+                "source": if demo { "synthetic demonstration data" } else { "Garmin Connect Personal API" },
+                "retrieved_at_utc": Utc::now().to_rfc3339(),
+                "classification": if demo { "Synthetic derived example; not a Garmin API response" } else { "Locally derived from Garmin-reported daily fields" },
+                "demo": demo,
+                "analytics": analytics
+            });
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&output)?);
+            } else {
+                if demo {
+                    println!("DEMO DATA — synthetic values, not Garmin records.");
+                }
+                print_trend(&output["analytics"]);
+            }
+        }
         CommandKind::Auth { command } => match command {
             AuthCommand::Login | AuthCommand::Rotate => return auth_login().await,
             AuthCommand::Status => {
@@ -585,6 +681,30 @@ async fn run() -> Result<(), AppError> {
         },
     }
     Ok(())
+}
+
+fn print_trend(analytics: &Value) {
+    let metric = analytics["metric"].as_str().unwrap_or("metric");
+    let unit = analytics["unit"].as_str().unwrap_or("unknown unit");
+    let sample_count = analytics["sample_count"].as_u64().unwrap_or(0);
+    let expected_days = analytics["expected_days"].as_u64().unwrap_or(0);
+    let mean = analytics["mean"]
+        .as_f64()
+        .map(|value| format!("{value:.1} {unit}"))
+        .unwrap_or_else(|| "unavailable (no observations)".into());
+    println!("{metric}: {mean}");
+    println!("Observed {sample_count} of {expected_days} requested days.");
+    if let Some(delta) = analytics["second_half_minus_first_half"].as_f64() {
+        println!("Second half minus first half: {delta:.1} {unit}");
+    }
+    if let Some(percent) = analytics["second_half_percent_change"].as_f64() {
+        println!("Second-half change: {percent:+.1}%");
+    }
+    if let Some(warnings) = analytics["warnings"].as_array() {
+        for warning in warnings.iter().filter_map(Value::as_str) {
+            println!("Warning: {warning}");
+        }
+    }
 }
 
 async fn auth_login() -> Result<(), AppError> {
@@ -763,6 +883,29 @@ mod tests {
         ));
         assert_eq!(MetricName::Steps.max_days(), 28);
         assert_eq!(MetricName::Vo2Max.max_days(), 90);
+    }
+
+    #[test]
+    fn cli_trends_requires_an_allowlisted_metric_and_supported_window() {
+        let parsed = Cli::try_parse_from([
+            "mygarmin",
+            "trends",
+            "resting-heart-rate",
+            "--days",
+            "28",
+            "--json",
+        ])
+        .unwrap();
+        assert!(matches!(
+            parsed.command,
+            CommandKind::Trends {
+                metric: TrendMetricName::RestingHeartRate,
+                days: 28,
+                json: true,
+                ..
+            }
+        ));
+        assert!(Cli::try_parse_from(["mygarmin", "trends", "unknown-metric",]).is_err());
     }
 
     #[test]

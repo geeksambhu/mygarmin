@@ -310,6 +310,27 @@ pub async fn endpoint(
                 )
                 .await
         }
+        "daily_summaries" => {
+            if days == 0 || days > 90 {
+                return Err(AppError::Message(
+                    "Daily summary range must be between 1 and 90 days.".into(),
+                ));
+            }
+            let end = NaiveDate::parse_from_str(&today, "%Y-%m-%d")
+                .map_err(|_| AppError::Message("Date must use YYYY-MM-DD.".into()))?;
+            let start = end
+                .checked_sub_signed(chrono::Duration::days(i64::from(days - 1)))
+                .ok_or_else(|| {
+                    AppError::Message("Date range is outside supported calendar range.".into())
+                })?;
+            let (start, end) = (start.to_string(), end.to_string());
+            client
+                .get(
+                    "/usersummary-service/v2/dailysummaries",
+                    &[("startDate", &start), ("endDate", &end)],
+                )
+                .await
+        }
         "sleep" => {
             client
                 .get("/sleep-service/sleep/dailySleep", &[("date", &today)])
@@ -831,6 +852,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let expected = [
+            "/usersummary-service/v2/dailysummaries?startDate=2026-12-09&endDate=2026-12-15",
             "/usersummary-service/stats/steps/daily/2026-12-09/2026-12-15",
             "/usersummary-service/stats/stress/daily/2026-12-14/2026-12-15",
             "/usersummary-service/stats/hydration/daily/2026-11-15/2026-12-15",
@@ -901,6 +923,7 @@ mod tests {
         .unwrap();
         let date = "2026-12-15";
         for (metric, days, activity_id) in [
+            ("daily_summaries", 7, None),
             ("steps", 7, None),
             ("stress", 2, None),
             ("hydration", 31, None),
