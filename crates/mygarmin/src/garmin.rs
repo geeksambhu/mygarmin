@@ -92,52 +92,83 @@ impl Garmin {
     }
 
     pub(crate) async fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, AppError> {
-        let token = self.token().await?;
-        let response = self
-            .client
-            .get(format!("{}{path}", self.api_base))
-            .bearer_auth(token.expose_secret())
-            .query(query)
-            .send()
-            .await?;
-        let status = response.status();
-        if status == StatusCode::UNAUTHORIZED {
-            let mut auth = self.auth.lock().await;
-            if auth
-                .token
-                .as_ref()
-                .is_some_and(|cached| cached.expose_secret() == token.expose_secret())
-            {
-                auth.token = None;
-                auth.expires_at = None;
-            }
-            drop(auth);
-            let token = self.token().await?;
-            let retry = self
+        let mut token = self.token().await?;
+        let mut auth_retried = false;
+        let mut transient_retries = 0;
+        loop {
+            let response = self
                 .client
                 .get(format!("{}{path}", self.api_base))
                 .bearer_auth(token.expose_secret())
                 .query(query)
                 .send()
                 .await?;
-            if !retry.status().is_success() {
-                return Err(AppError::Message(api_message(retry.status())));
+            let status = response.status();
+            if status == StatusCode::UNAUTHORIZED && !auth_retried {
+                let mut auth = self.auth.lock().await;
+                if auth
+                    .token
+                    .as_ref()
+                    .is_some_and(|cached| cached.expose_secret() == token.expose_secret())
+                {
+                    auth.token = None;
+                    auth.expires_at = None;
+                }
+                drop(auth);
+                token = self.token().await?;
+                auth_retried = true;
+                continue;
             }
-            if retry.status() == StatusCode::NO_CONTENT {
+            if (status == StatusCode::TOO_MANY_REQUESTS
+                || matches!(
+                    status,
+                    StatusCode::BAD_GATEWAY
+                        | StatusCode::SERVICE_UNAVAILABLE
+                        | StatusCode::GATEWAY_TIMEOUT
+                ))
+                && transient_retries < 2
+                && let Some(delay) = retry_delay(&response, transient_retries)
+            {
+                transient_retries += 1;
+                tokio::time::sleep(delay).await;
+                continue;
+            }
+            if !status.is_success() {
+                return Err(AppError::Message(api_message(status)));
+            }
+            if status == StatusCode::NO_CONTENT {
                 return Ok(Value::Null);
             }
-            let bytes = read_bounded(retry, 2 * 1024 * 1024).await?;
+            let bytes = read_bounded(response, 2 * 1024 * 1024).await?;
             return Ok(serde_json::from_slice(&bytes)?);
         }
-        if !status.is_success() {
-            return Err(AppError::Message(api_message(status)));
-        }
-        if status == StatusCode::NO_CONTENT {
-            return Ok(Value::Null);
-        }
-        let bytes = read_bounded(response, 2 * 1024 * 1024).await?;
-        Ok(serde_json::from_slice(&bytes)?)
     }
+}
+
+fn retry_delay(response: &reqwest::Response, attempt: u8) -> Option<Duration> {
+    if let Some(header) = response.headers().get(header::RETRY_AFTER)
+        && let Ok(value) = header.to_str()
+    {
+        let seconds = retry_after_seconds(value);
+        if let Some(seconds) = seconds {
+            return (seconds <= 60).then(|| Duration::from_secs(seconds));
+        }
+    }
+    let base_ms = 250_u64.saturating_mul(1 << attempt.min(3));
+    let jitter_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .subsec_millis() as u64
+        % 251;
+    Some(Duration::from_millis(base_ms + jitter_ms))
+}
+
+fn retry_after_seconds(value: &str) -> Option<u64> {
+    value.parse::<u64>().ok().or_else(|| {
+        chrono::DateTime::parse_from_rfc2822(value)
+            .ok()
+            .map(|at| (at.timestamp() - chrono::Utc::now().timestamp()).max(0) as u64)
+    })
 }
 
 async fn read_bounded(response: reqwest::Response, limit: usize) -> Result<Vec<u8>, AppError> {
@@ -511,6 +542,75 @@ mod tests {
         let response = client.get("/daily", &[]).await.unwrap();
         assert_eq!(response, serde_json::json!({"steps": 42}));
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn retries_rate_limited_get_using_retry_after() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for request_number in 0..3 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0; 1024];
+                loop {
+                    let count = stream.read(&mut buffer).await.unwrap();
+                    if count == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..count]);
+                    if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let request = String::from_utf8(request).unwrap();
+                let (status, headers, body) = match request_number {
+                    0 => (
+                        "200 OK",
+                        "Content-Type: application/json\r\n",
+                        r#"{"access_token":"synthetic-access-token","expires_in":86400}"#,
+                    ),
+                    1 => {
+                        assert!(request.starts_with("GET /daily "));
+                        ("429 Too Many Requests", "Retry-After: 0\r\n", "")
+                    }
+                    _ => {
+                        assert!(request.starts_with("GET /daily "));
+                        (
+                            "200 OK",
+                            "Content-Type: application/json\r\n",
+                            r#"{"steps":21}"#,
+                        )
+                    }
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+
+        let base = format!("http://{address}");
+        let client = Garmin::with_urls(
+            SecretString::from("synthetic-test-key"),
+            base.clone(),
+            format!("{base}/token"),
+        )
+        .unwrap();
+        assert_eq!(
+            client.get("/daily", &[]).await.unwrap(),
+            serde_json::json!({"steps": 21})
+        );
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn retry_after_accepts_seconds_or_http_dates() {
+        assert_eq!(retry_after_seconds("0"), Some(0));
+        assert_eq!(retry_after_seconds("invalid"), None);
+        let future = (chrono::Utc::now() + chrono::Duration::seconds(20)).to_rfc2822();
+        assert!(retry_after_seconds(&future).is_some_and(|seconds| seconds <= 20));
     }
 
     #[tokio::test]
