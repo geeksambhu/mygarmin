@@ -1,10 +1,10 @@
 # Garmin Personal API key
 
-Official links: [Garmin Personal API overview](https://developer.garmin.com/gc-developer-program/personal/), [FAQ](https://developer.garmin.com/gc-developer-program/personal/personal-faq/), [Swagger](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/), [key page](https://connect.garmin.com/modern/settings/personal-api-key), [program terms](https://www8.garmin.com/en-US/GARMINCONNECTDEVELOPERPROGRAMAGREEMENT/GARMINCONNECTDEVELOPERPROGRAMAGREEMENT_EN.pdf).
+Official links: [Garmin Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api/), [Garmin's key setup and support article](https://support.garmin.com/en-US/?faq=HfTwLfw1Gn2A7WS1GdAMH8), [FAQ](https://developer.garmin.com/gc-developer-program/personal/personal-faq/), [Swagger](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/), [Garmin Connect Web](https://connect.garmin.com/), [program terms](https://www8.garmin.com/en-US/GARMINCONNECTDEVELOPERPROGRAMAGREEMENT/GARMINCONNECTDEVELOPERPROGRAMAGREEMENT_EN.pdf).
 
 The FAQ describes the Personal API as intended for an individual accessing their own Garmin Connect data, not commercial multi-user applications. A Garmin Connect Web account is required. Garmin does not list a separate device requirement or detailed eligibility checklist in the cited FAQ; actual access can depend on Garmin account and region.
 
-1. Sign in to Garmin Connect Web and open the official [Personal API Key page](https://connect.garmin.com/modern/settings/personal-api-key).
+1. Sign in to [Garmin Connect Web](https://connect.garmin.com/). Garmin's support guide currently gives this navigation: **Profile & Account → Settings → Personal API Key**. The page requires a signed-in Garmin Connect Web account.
 2. Select **Create Key**, read and accept Garmin's terms, select an expiration period, and choose **Create**.
 3. Garmin's current FAQ lists 30, 90, 180 days, or one year. Copy the key immediately: it is displayed once.
 4. In a private terminal run `mygarmin init`, choose your timezone and units, and enter the key into the hidden prompt. The CLI requests profile settings to verify access before saving it.
