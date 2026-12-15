@@ -257,13 +257,20 @@ pub(crate) fn parse_date(value: Option<String>) -> Result<String, AppError> {
 
 pub(crate) fn load_config() -> Result<Config, AppError> {
     let path = config_path();
-    let bytes = fs::read(&path).map_err(|e| {
-        AppError::Message(format!(
-            "Cannot read {}. Run `mygarmin init` first. ({e})",
-            path.display()
-        ))
+    let bytes = fs::read(&path).map_err(|_| {
+        AppError::Message(
+            "Cannot read the MyGarmin configuration. Run `mygarmin init` and check file permissions.".into(),
+        )
     })?;
-    let config: Config = serde_json::from_slice(&bytes)?;
+    parse_config(&bytes)
+}
+
+fn parse_config(bytes: &[u8]) -> Result<Config, AppError> {
+    let config: Config = serde_json::from_slice(bytes).map_err(|_| {
+        AppError::Message(
+            "The MyGarmin configuration is invalid JSON. Run `mygarmin init` to rebuild it.".into(),
+        )
+    })?;
     if config.timezone.parse::<Tz>().is_err() {
         return Err(AppError::Message(
             "Configured timezone must be a valid IANA timezone such as Europe/London or UTC."
@@ -1215,6 +1222,26 @@ mod tests {
         assert_eq!(serialized["training_focus"], "endurance");
         assert_eq!(serialized["weekly_running_goal_km"], 25);
         assert_eq!(serialized["weekly_training_sessions_goal"], 4);
+    }
+
+    #[test]
+    fn config_load_is_backward_compatible_and_reports_profile_validation_errors() {
+        let legacy =
+            parse_config(br#"{"timezone":"UTC","units":"metric","cache_enabled":false}"#).unwrap();
+        assert!(legacy.athlete_profile.is_none());
+
+        let invalid = parse_config(
+            br#"{"timezone":"UTC","units":"metric","cache_enabled":false,"athlete_profile":{"training_focus":"strength","weekly_running_goal_km":900}}"#,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(invalid.contains("0 and 500 km"));
+        assert!(
+            parse_config(b"{ broken json")
+                .unwrap_err()
+                .to_string()
+                .contains("configuration is invalid JSON")
+        );
     }
 
     #[test]
