@@ -32,6 +32,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: write
+      attestations: write
+      id-token: write
+      artifact-metadata: write
     env:
       RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
     steps:
@@ -72,3 +75,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$RELEASE_TAG" "${{ steps.package.outputs.asset || steps.package-windows.outputs.asset }}" "${{ steps.package.outputs.asset || steps.package-windows.outputs.asset }}.sha256" --clobber
+      - name: Generate SPDX SBOM
+        id: sbom
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        shell: bash
+        run: |
+          asset="mygarmin-${RELEASE_TAG}-sbom.spdx.json"
+          python3 scripts/generate_sbom.py --release-tag "$RELEASE_TAG" --output "$asset"
+          sha256sum "$asset" > "$asset.sha256"
+          echo "asset=$asset" >> "$GITHUB_OUTPUT"
+      - name: Upload SPDX SBOM
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$RELEASE_TAG" "${{ steps.sbom.outputs.asset }}" "${{ steps.sbom.outputs.asset }}.sha256" --clobber
+      - name: Attest release binary provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2, signed upstream release
+        with:
+          subject-path: ${{ steps.package.outputs.asset || steps.package-windows.outputs.asset }}
+      - name: Attest SPDX SBOM
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2, signed upstream release
+        with:
+          sbom-path: ${{ steps.sbom.outputs.asset }}

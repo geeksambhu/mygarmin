@@ -8,13 +8,13 @@ The portal URL is the endpoint a ChatGPT client connects to. The tunnel hostname
 
 - A Cloudflare account with an active domain zone and access to Zero Trust MCP Portals, Access policies, and Tunnel configuration.
 - A 64-bit Raspberry Pi OS or Debian host with `cloudflared` installed and a dedicated tunnel credential.
-- A configured MyGarmin service bound to `127.0.0.1:8787` with a random origin secret stored in a mode-0600 file readable only by the service account.
+- A configured MyGarmin service bound to `127.0.0.1:18787` with a random origin secret stored in a mode-0600 file readable only by the service account.
 - A separate MCP Portal hostname. Do not point the portal hostname at the Pi tunnel; the portal hostname is managed by Cloudflare's MCP Portal product.
 
 ## Setup outline
 
 1. Create a dedicated named Cloudflare Tunnel for MyGarmin. Do not change or reuse another service's tunnel configuration.
-2. Route a dedicated origin hostname through that tunnel to `http://127.0.0.1:8787`. The origin listener itself remains loopback-only. Keep the hostname private in local deployment configuration.
+2. Route a dedicated origin hostname through that tunnel to `http://127.0.0.1:18787`. The origin listener itself remains loopback-only. Keep the hostname private in local deployment configuration.
 3. In Cloudflare Zero Trust, create an MCP Portal on the intended public assistant hostname. Add an Access policy that allows only the owner's verified identity. Enable Managed OAuth for non-browser MCP clients.
 4. Add the MyGarmin origin as an upstream remote HTTP MCP server at `/mcp`. Configure upstream authentication as `Bearer` with the exact random origin credential that matches the Pi's protected secret file. Leave per-user upstream OAuth disabled because MyGarmin has no upstream OAuth provider; the Portal is the owner-authentication boundary.
 5. Keep `Require user auth` enabled only for servers that actually implement their own OAuth. For MyGarmin, use the Portal's Access user policy and origin bearer together; do not make the origin unauthenticated.
