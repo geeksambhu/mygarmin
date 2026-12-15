@@ -395,6 +395,7 @@ pub(crate) fn capabilities() -> Value {
             "daily summaries",
             "daily summary range (up to 90 days)",
             "locally derived daily trends (steps, movement distance, active calories, resting heart rate, stress, intensity minutes)",
+            "adjacent equal-length period comparisons for those same seven daily fields",
             "sleep",
             "sleep date-range summaries",
             "activity search",
@@ -419,24 +420,26 @@ pub(crate) fn capabilities() -> Value {
         ],
         "documented_but_not_implemented": [
             "profile settings",
-            "activity FIT download",
+            "activity FIT download (contains potentially sensitive route data and is not returned to assistants)"
+        ],
+        "not_listed_in_reviewed_personal_api_swagger": [
             "personal records",
-            "training status/load/readiness"
+            "training status/load/readiness",
+            "training calendar and plans",
+            "race predictions",
+            "independent activity time-series streams",
+            "strength exercise sets"
         ],
         "local_analytics": {
             "supported": ["steps", "movement_distance_meters", "active_kilocalories", "resting_heart_rate_bpm", "average_stress_level", "moderate_intensity_minutes", "vigorous_intensity_minutes"],
             "periods_days": [7, 14, 28, 90],
+            "period_comparison": "adjacent equal-length calendar windows; observed-day means only",
             "missing_values": "excluded from calculations and reported; never imputed as zero",
             "garmin_scores_recreated": false
         },
         "not_asserted_as_available": [
-            "training readiness",
-            "training status",
-            "training calendar",
-            "training plans",
-            "race predictions",
-            "activity time-series streams",
-            "strength exercise sets"
+            "fields not recorded or not synchronized by a user's device",
+            "Garmin source synchronization time for these read operations"
         ]
     })
 }
@@ -1182,10 +1185,30 @@ mod tests {
                 .contains(&json!("sleep"))
         );
         assert!(
-            capabilities()["not_asserted_as_available"]
+            capabilities()["implemented"]
                 .as_array()
                 .unwrap()
-                .contains(&json!("training readiness"))
+                .contains(&json!(
+                    "adjacent equal-length period comparisons for those same seven daily fields"
+                ))
+        );
+        assert!(
+            capabilities()["not_listed_in_reviewed_personal_api_swagger"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("training status/load/readiness"))
+        );
+        assert!(
+            capabilities()["not_listed_in_reviewed_personal_api_swagger"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("personal records"))
+        );
+        assert!(
+            !capabilities()["documented_but_not_implemented"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("personal records"))
         );
     }
 }

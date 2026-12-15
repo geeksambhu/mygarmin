@@ -49,3 +49,4 @@ Use the smallest relevant read-only query. Check `get_connection_status` and `ge
 - Analysis patterns: `references/analysis.md`
 - Troubleshooting: `references/troubleshooting.md`
 - Privacy: `references/privacy.md`
+- Remote MCP and OAuth boundary: `references/remote.md`
