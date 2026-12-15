@@ -3,7 +3,7 @@
 The `garmin-connect` Agent Skill is in `skills/garmin-connect`. Install it from the public repository with:
 
 ```sh
-npx skills add geeksambhu/mygarmin --skill garmin-connect
+DISABLE_TELEMETRY=1 npx skills add geeksambhu/mygarmin --skill garmin-connect
 ```
 
 This installs setup and query guidance for an agent. It does not install the MyGarmin executable, configure an MCP server, grant Garmin access, or create a ChatGPT app. Never send Garmin credentials in chat or load secret files into an assistant.
