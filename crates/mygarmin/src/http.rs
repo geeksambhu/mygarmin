@@ -291,11 +291,19 @@ mod tests {
             })
             .unwrap_or(&listed_body);
         let list: serde_json::Value = serde_json::from_str(json).unwrap();
-        assert!(
-            list["result"]["tools"]
-                .as_array()
-                .is_some_and(|tools| !tools.is_empty())
-        );
+        let tools = list["result"]["tools"]
+            .as_array()
+            .expect("tools/list should return a tool array");
+        for expected in [
+            "get_health_metrics",
+            "get_activity_types",
+            "get_capabilities",
+        ] {
+            assert!(
+                tools.iter().any(|tool| tool["name"] == expected),
+                "tools/list did not advertise {expected}"
+            );
+        }
 
         let bad_origin = client
             .post(&url)

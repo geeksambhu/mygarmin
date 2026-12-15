@@ -67,6 +67,9 @@ struct ActivityArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+struct NoArgs {}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 struct HealthMetricArgs {
     /// Allowlisted metric to query.
     metric: HealthMetric,
@@ -88,6 +91,12 @@ enum HealthMetric {
     HeartRate,
     HeartRateZones,
     FitnessAge,
+    Vo2Max,
+    Spo2,
+    SleepSummaries,
+    WellnessActivitySummaries,
+    EffectiveWeightGoals,
+    FoodLogs,
 }
 
 impl HealthMetric {
@@ -102,6 +111,12 @@ impl HealthMetric {
             Self::HeartRate => "heart_rate",
             Self::HeartRateZones => "heart_rate_zones",
             Self::FitnessAge => "fitness_age",
+            Self::Vo2Max => "vo2_max",
+            Self::Spo2 => "spo2",
+            Self::SleepSummaries => "sleep_summaries",
+            Self::WellnessActivitySummaries => "wellness_activity_summaries",
+            Self::EffectiveWeightGoals => "effective_weight_goals",
+            Self::FoodLogs => "food_logs",
         }
     }
 }
@@ -230,7 +245,7 @@ impl MyGarmin {
 
     #[tool(
         name = "get_health_metrics",
-        description = "Read an allowlisted Garmin Personal API health metric. Date ranges follow each operation's documented limit. Garmin's response schema is preserved.",
+        description = "Read an allowlisted Garmin Personal API metric. Multi-day requests are capped locally at 90 calendar days; the account or endpoint may return less data. Garmin's response schema is preserved.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -246,7 +261,12 @@ impl MyGarmin {
         let max_days = match metric {
             "steps" | "stress" => 28,
             "hydration" | "body_battery" => 31,
-            "hrv" | "weight" => 90,
+            "hrv"
+            | "weight"
+            | "vo2_max"
+            | "sleep_summaries"
+            | "wellness_activity_summaries"
+            | "effective_weight_goals" => 90,
             _ => 1,
         };
         let days = match args.days {
@@ -283,6 +303,22 @@ impl MyGarmin {
         Parameters(args): Parameters<ActivityArgs>,
     ) -> Result<CallToolResult, McpError> {
         tool_result(self, "activity_workouts", None, Some(&args.activity_id), 1).await
+    }
+
+    #[tool(
+        name = "get_activity_types",
+        description = "List Garmin's documented activity type reference data. This does not return activity history.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn get_activity_types(
+        &self,
+        Parameters(_args): Parameters<NoArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        tool_result(self, "activity_types", None, None, 1).await
     }
 }
 
@@ -334,7 +370,17 @@ pub(crate) fn requested_period(
         "daily_summary" | "sleep" | "heart_rate" | "heart_rate_zones" | "fitness_age" => {
             date.map(str::to_owned).unwrap_or_else(current_date)
         }
-        "steps" | "stress" | "hydration" | "hrv" | "body_battery" | "weight" | "activities" => {
+        "steps"
+        | "stress"
+        | "hydration"
+        | "hrv"
+        | "body_battery"
+        | "weight"
+        | "vo2_max"
+        | "sleep_summaries"
+        | "wellness_activity_summaries"
+        | "effective_weight_goals"
+        | "activities" => {
             format!("last_{days}_calendar_days")
         }
         "activity" | "activity_workouts" => {
@@ -377,8 +423,23 @@ fn demo_response(name: &str) -> Option<Value> {
         "activity" => {
             json!({"demo":true,"activityId":"9001001","activityType":"running","distanceMeters":5000,"durationSeconds":1530,"averageHeartRateBpm":148,"source":"synthetic demo data"})
         }
-        "steps" | "stress" | "hydration" | "hrv" | "body_battery" | "weight" | "heart_rate"
-        | "heart_rate_zones" | "fitness_age" | "activity_workouts" => {
+        "steps"
+        | "stress"
+        | "hydration"
+        | "hrv"
+        | "body_battery"
+        | "weight"
+        | "heart_rate"
+        | "heart_rate_zones"
+        | "fitness_age"
+        | "activity_workouts"
+        | "vo2_max"
+        | "spo2"
+        | "sleep_summaries"
+        | "wellness_activity_summaries"
+        | "effective_weight_goals"
+        | "food_logs"
+        | "activity_types" => {
             json!({"demo":true,"metric":name,"sample":"synthetic demonstration value only; not a Garmin API response","source":"synthetic demo data"})
         }
         _ => return None,

@@ -208,7 +208,16 @@ pub(crate) async fn endpoint(
                 .get("/sleep-service/sleep/dailySleep", &[("date", &today)])
                 .await
         }
-        "steps" | "stress" | "hydration" | "hrv" | "body_battery" | "weight" => {
+        "steps"
+        | "stress"
+        | "hydration"
+        | "hrv"
+        | "body_battery"
+        | "weight"
+        | "vo2_max"
+        | "sleep_summaries"
+        | "wellness_activity_summaries"
+        | "effective_weight_goals" => {
             let maximum = match name {
                 "steps" | "stress" => 28,
                 "hydration" | "body_battery" => 31,
@@ -273,8 +282,60 @@ pub(crate) async fn endpoint(
                         )
                         .await
                 }
+                "vo2_max" => {
+                    client
+                        .get(
+                            &format!("/metrics-service/metrics/maxmet/daily/{start}/{end}"),
+                            &[],
+                        )
+                        .await
+                }
+                "sleep_summaries" => {
+                    client
+                        .get(
+                            "/sleep-service/sleep/dailySleepSummariesByDate",
+                            &[("startDate", &start), ("endDate", &end)],
+                        )
+                        .await
+                }
+                "wellness_activity_summaries" => {
+                    client
+                        .get(
+                            &format!(
+                                "/wellnessactivity-service/activity/summary/range/{start}/{end}"
+                            ),
+                            &[],
+                        )
+                        .await
+                }
+                "effective_weight_goals" => {
+                    client
+                        .get(
+                            &format!("/goal-service/goal/user/effective/weightgoal/{start}/{end}"),
+                            &[],
+                        )
+                        .await
+                }
                 _ => unreachable!("metric name was matched above"),
             }
+        }
+        "spo2" => {
+            client
+                .get(
+                    &format!("/wellness-service/wellness/daily/spo2acclimation/{today}"),
+                    &[],
+                )
+                .await
+        }
+        "food_logs" => {
+            client
+                .get(&format!("/nutrition-service/food/logs/{today}"), &[])
+                .await
+        }
+        "activity_types" => {
+            client
+                .get("/activity-service/activity/activityTypes/simple", &[])
+                .await
         }
         "heart_rate" => {
             client
@@ -509,6 +570,13 @@ mod tests {
             "/wellness-service/wellness/dailyHeartRate?date=2026-12-15",
             "/biometric-service/heartRateZones/v2?generateDefaults=false",
             "/fitnessage-service/fitnessage/v2/2026-12-15?fullHistoryScan=false",
+            "/metrics-service/metrics/maxmet/daily/2026-12-14/2026-12-15",
+            "/sleep-service/sleep/dailySleepSummariesByDate?startDate=2026-12-14&endDate=2026-12-15",
+            "/wellnessactivity-service/activity/summary/range/2026-12-14/2026-12-15",
+            "/goal-service/goal/user/effective/weightgoal/2026-12-14/2026-12-15",
+            "/wellness-service/wellness/daily/spo2acclimation/2026-12-15",
+            "/nutrition-service/food/logs/2026-12-15",
+            "/activity-service/activity/activityTypes/simple",
             "/activity-service/activity/9001001/workouts",
         ];
         let server_expected = expected;
@@ -569,6 +637,13 @@ mod tests {
             ("heart_rate", 1, None),
             ("heart_rate_zones", 1, None),
             ("fitness_age", 1, None),
+            ("vo2_max", 2, None),
+            ("sleep_summaries", 2, None),
+            ("wellness_activity_summaries", 2, None),
+            ("effective_weight_goals", 2, None),
+            ("spo2", 1, None),
+            ("food_logs", 1, None),
+            ("activity_types", 1, None),
             ("activity_workouts", 1, Some("9001001")),
         ] {
             endpoint(&client, metric, Some(date), activity_id, days)

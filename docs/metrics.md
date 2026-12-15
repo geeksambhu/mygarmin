@@ -18,10 +18,19 @@ Coverage describes this code, not what any account or device records. The Garmin
 | Heart-rate zones | `GET /biometric-service/heartRateZones/v2` | Implemented with `generateDefaults=false`; only configured zones are returned. |
 | Weight | `GET /weight-service/weight/range/{startDate}/{endDate}` | Implemented with `includeAll=false`, returning daily latest entries/range summary when available. |
 | Fitness age | `GET /fitnessage-service/fitnessage/v2/{calendarDate}` | Implemented with `fullHistoryScan=false`, limiting the scan to Garmin's recent-history behavior. |
-| Profile, wellness activity summaries, activity FIT downloads, personal records, goals, menstrual health | Listed in the official Personal Swagger | Documented, not implemented by this version. |
+| VO2 max history | `GET /metrics-service/metrics/maxmet/daily/{startDate}/{endDate}` | Implemented for up to 90 calendar days per request (local safety cap). |
+| SpO2 acclimation summary | `GET /wellness-service/wellness/daily/spo2acclimation/{calendarDate}` | Implemented for one date; availability depends on device/account. |
+| Sleep summaries | `GET /sleep-service/sleep/dailySleepSummariesByDate` | Implemented for a date range, locally capped at 90 days. |
+| Wellness activity summaries | `GET /wellnessactivity-service/activity/summary/range/{startDate}/{endDate}` | Implemented for a date range, locally capped at 90 days. |
+| Effective weight goals | `GET /goal-service/goal/user/effective/weightgoal/{startDate}/{endDate}` | Implemented for a date range, locally capped at 90 days. |
+| Food logs | `GET /nutrition-service/food/logs/{calendarDate}` | Implemented for one date; may contain sensitive nutrition data. |
+| Activity types | `GET /activity-service/activity/activityTypes/simple` | Implemented as reference data; does not return a user's activity history. |
+| Profile, activity FIT downloads, personal records, menstrual health | Listed in the official Personal Swagger | Documented, not implemented by this version. |
 | Training readiness/status/load, training calendar/plans, race predictions, activity streams, strength exercise sets | Swagger coverage varies by operation; do not infer support from endpoint names | Not implemented or not independently verified. |
 | Optional user file imports / locally derived metrics | Not implemented | Not available. |
 
 Implemented output preserves Garmin's response payload under `data`; envelope metadata identifies source, query period, retrieval time, configured display units, and limits. `values_converted` is false: measurements remain in Garmin's original units. It does not claim data freshness at Garmin's origin because the implemented operations do not expose a verified sync timestamp in this client. Demo fixtures for added metrics are generic synthetic markers, not copies of Garmin response schemas. No local Garmin score formulas or health diagnoses exist.
 
-Official source: [Garmin Personal API Swagger](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/), reviewed 2026-12-14.
+The 90-day cap for added history operations is a local request bound, not a claim about Garmin's own maximum. Ordinary activity tools continue to remove recognized location and device identifiers. No import/export or precise location tool is provided.
+
+Official source: [Garmin Personal API Swagger](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/), reviewed 2026-12-15. Endpoint shapes were cross-checked against Garmin's [official Personal API client reference](https://github.com/garmin/connect-personal-api-python); its code was not copied.

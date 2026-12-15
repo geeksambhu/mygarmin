@@ -20,7 +20,7 @@ Privacy-first Garmin Connect Personal API client, MCP stdio server, CLI, and Age
 Install Rust 2024 toolchain, then:
 
 ```sh
-cargo install --git https://github.com/geeksambhu/mygarmin --tag v0.1.0-alpha.5 --locked mygarmin
+cargo install --git https://github.com/geeksambhu/mygarmin --tag v0.1.0-alpha.6 --locked mygarmin
 mygarmin init
 mygarmin doctor
 mygarmin today --json
@@ -38,7 +38,7 @@ cargo run -p mygarmin -- demo
 
 Run `mygarmin serve --stdio` from an MCP-compatible client. See [Codex](docs/codex.md) and [Claude](docs/claude.md). For a secured self-hosted remote setup, `mygarmin serve --http` binds to loopback and requires an origin secret; see the [Cloudflare design and current verification status](docs/cloudflare-tunnel.md). Do not expose the origin listener directly.
 
-Tools: `get_connection_status`, `get_capabilities`, `get_daily_summary`, `get_sleep`, `get_activities`, `get_activity`, `get_activity_workouts`, and `get_health_metrics`.
+Tools: `get_connection_status`, `get_capabilities`, `get_daily_summary`, `get_sleep`, `get_activities`, `get_activity`, `get_activity_workouts`, `get_activity_types`, and `get_health_metrics`.
 
 ## Agent Skill
 

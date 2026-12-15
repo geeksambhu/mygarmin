@@ -1,6 +1,6 @@
 services:
   mygarmin:
-    image: ${MYGARMIN_IMAGE:-ghcr.io/geeksambhu/mygarmin:v0.1.0-alpha.5}
+    image: ${MYGARMIN_IMAGE:-ghcr.io/geeksambhu/mygarmin:v0.1.0-alpha.6}
     build:
       context: .
       dockerfile: Dockerfile

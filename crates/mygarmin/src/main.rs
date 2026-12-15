@@ -251,7 +251,50 @@ fn write_secret_file(path: &Path, key: &str) -> Result<(), AppError> {
 }
 
 pub(crate) fn capabilities() -> Value {
-    json!({"provider":"Garmin Connect Personal API","read_only":true,"official_swagger":"https://developer.garmin.com/gc-developer-program/personal/swagger-docs/","implemented":["daily summary","sleep","activity search","activity details","activity workout segments","steps range","stress range","hydration range","daily HRV summaries","Body Battery daily reports","daily heart rate","heart-rate zones","weight range summaries","fitness age"],"documented_but_not_implemented":["profile settings","wellness activity summaries","activity FIT download","personal records","training status/load/readiness","goals","menstrual health"],"not_asserted_as_available":["training readiness","training status","training calendar","training plans","race predictions","activity time-series streams","strength exercise sets"]})
+    json!({
+        "provider": "Garmin Connect Personal API",
+        "read_only": true,
+        "official_swagger": "https://developer.garmin.com/gc-developer-program/personal/swagger-docs/",
+        "implemented": [
+            "daily summaries",
+            "sleep",
+            "sleep date-range summaries",
+            "activity search",
+            "activity details",
+            "activity workout segments",
+            "activity type reference",
+            "steps range",
+            "stress range",
+            "hydration range",
+            "daily HRV summaries",
+            "Body Battery daily reports",
+            "daily heart rate",
+            "heart-rate zones",
+            "weight range summaries",
+            "effective weight goals",
+            "fitness age",
+            "VO2 max history",
+            "SpO2 acclimation summary",
+            "wellness activity summaries",
+            "food logs"
+        ],
+        "documented_but_not_implemented": [
+            "profile settings",
+            "activity FIT download",
+            "personal records",
+            "training status/load/readiness",
+            "menstrual health"
+        ],
+        "not_asserted_as_available": [
+            "training readiness",
+            "training status",
+            "training calendar",
+            "training plans",
+            "race predictions",
+            "activity time-series streams",
+            "strength exercise sets"
+        ]
+    })
 }
 
 #[derive(Parser)]

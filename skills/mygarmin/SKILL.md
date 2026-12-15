@@ -5,7 +5,7 @@ license: MIT
 compatibility: Requires mygarmin configured locally, or compatible Garmin MCP tools supplied by the host. Never request Garmin credentials in chat.
 metadata:
   author: geeksambhu
-  version: "0.1.0-alpha.5"
+  version: "0.1.0-alpha.6"
 ---
 
 # Garmin Connect
@@ -31,11 +31,12 @@ Use the smallest relevant read-only query. Check `get_connection_status` and `ge
 - `get_activities`
 - `get_activity`
 - `get_activity_workouts`
+- `get_activity_types`
 - `get_health_metrics`
 - `get_connection_status`
 - `get_capabilities`
 
-`get_health_metrics` accepts only `steps`, `stress`, `hydration`, `hrv`, `body_battery`, `weight`, `heart_rate`, `heart_rate_zones`, and `fitness_age`. The preview has no training readiness, official training status, recovery, advanced analytics, or persistent sync. HTTP MCP is available only on loopback with a separate origin bearer; internet access requires an independently configured owner-only OAuth gateway. See `references/metrics.md`.
+`get_health_metrics` accepts only `steps`, `stress`, `hydration`, `hrv`, `body_battery`, `weight`, `heart_rate`, `heart_rate_zones`, `fitness_age`, `vo2_max`, `spo2`, `sleep_summaries`, `wellness_activity_summaries`, `effective_weight_goals`, and `food_logs`. Check `get_capabilities` for exact current coverage. The preview has no training readiness, official training status, derived analytics, or persistent sync. HTTP MCP is available only on loopback with a separate origin bearer; internet access requires an independently configured owner-only OAuth gateway. See `references/metrics.md`.
 
 ## References
 
