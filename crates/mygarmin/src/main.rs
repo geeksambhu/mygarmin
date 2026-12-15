@@ -1,6 +1,6 @@
 use chrono::{NaiveDate, Utc};
 use chrono_tz::Tz;
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use garmin_client::{GarminError, endpoint};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
@@ -337,6 +337,18 @@ enum CommandKind {
         #[arg(long)]
         json: bool,
     },
+    /// Query one allowlisted Garmin metric without opening an MCP client.
+    Metric {
+        #[arg(value_enum)]
+        metric: MetricName,
+        #[arg(long)]
+        date: Option<String>,
+        /// Number of calendar days for range metrics; locally capped at 90.
+        #[arg(long)]
+        days: Option<u16>,
+        #[arg(long)]
+        json: bool,
+    },
     Auth {
         #[command(subcommand)]
         command: AuthCommand,
@@ -365,6 +377,62 @@ enum AuthCommand {
 enum CacheCommand {
     Status,
     Purge,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+#[value(rename_all = "kebab-case")]
+enum MetricName {
+    Steps,
+    Stress,
+    Hydration,
+    Hrv,
+    BodyBattery,
+    Weight,
+    HeartRate,
+    HeartRateZones,
+    FitnessAge,
+    Vo2Max,
+    Spo2,
+    SleepSummaries,
+    WellnessActivitySummaries,
+    EffectiveWeightGoals,
+    FoodLogs,
+}
+
+impl MetricName {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Steps => "steps",
+            Self::Stress => "stress",
+            Self::Hydration => "hydration",
+            Self::Hrv => "hrv",
+            Self::BodyBattery => "body_battery",
+            Self::Weight => "weight",
+            Self::HeartRate => "heart_rate",
+            Self::HeartRateZones => "heart_rate_zones",
+            Self::FitnessAge => "fitness_age",
+            Self::Vo2Max => "vo2_max",
+            Self::Spo2 => "spo2",
+            Self::SleepSummaries => "sleep_summaries",
+            Self::WellnessActivitySummaries => "wellness_activity_summaries",
+            Self::EffectiveWeightGoals => "effective_weight_goals",
+            Self::FoodLogs => "food_logs",
+        }
+    }
+
+    fn max_days(self) -> u16 {
+        match self {
+            Self::Steps | Self::Stress => 28,
+            Self::Hydration | Self::BodyBattery => 31,
+            Self::Hrv
+            | Self::Weight
+            | Self::Vo2Max
+            | Self::SleepSummaries
+            | Self::WellnessActivitySummaries
+            | Self::EffectiveWeightGoals => 90,
+            _ => 1,
+        }
+    }
 }
 
 #[tokio::main]
@@ -417,6 +485,38 @@ async fn run() -> Result<(), AppError> {
                 return Err(AppError::Message("--days must be between 1 and 90.".into()));
             }
             print_query("activities", None, None, days, as_json).await?
+        }
+        CommandKind::Metric {
+            metric,
+            date,
+            days,
+            json: as_json,
+        } => {
+            let maximum = metric.max_days();
+            let days = match days {
+                Some(_) if maximum == 1 => {
+                    return Err(AppError::Message(
+                        "--days is only valid for a range metric.".into(),
+                    ));
+                }
+                Some(days) => days,
+                None if maximum == 1 => 1,
+                None => 7,
+            };
+            if days == 0 || days > maximum {
+                return Err(AppError::Message(format!(
+                    "--days must be between 1 and {maximum} for {}.",
+                    metric.as_str()
+                )));
+            }
+            print_query(
+                metric.as_str(),
+                Some(parse_date(date)?),
+                None,
+                days,
+                as_json,
+            )
+            .await?
         }
         CommandKind::Auth { command } => match command {
             AuthCommand::Login | AuthCommand::Rotate => return auth_login().await,
@@ -614,6 +714,24 @@ mod tests {
     fn accepts_iso_date_and_rejects_ambiguous_date() {
         assert_eq!(parse_date(Some("2026-12-14".into())).unwrap(), "2026-12-14");
         assert!(parse_date(Some("12/14/2026".into())).is_err());
+    }
+
+    #[test]
+    fn cli_metric_command_accepts_a_bounded_range_query() {
+        let parsed =
+            Cli::try_parse_from(["mygarmin", "metric", "vo2-max", "--days", "90", "--json"])
+                .unwrap();
+        assert!(matches!(
+            parsed.command,
+            CommandKind::Metric {
+                metric: MetricName::Vo2Max,
+                days: Some(90),
+                json: true,
+                ..
+            }
+        ));
+        assert_eq!(MetricName::Steps.max_days(), 28);
+        assert_eq!(MetricName::Vo2Max.max_days(), 90);
     }
 
     #[test]

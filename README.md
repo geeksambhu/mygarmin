@@ -24,6 +24,7 @@ cargo install --git https://github.com/geeksambhu/mygarmin --tag v0.1.0-alpha.6 
 mygarmin init
 mygarmin doctor
 mygarmin today --json
+mygarmin metric vo2-max --days 28 --json
 ```
 
 Garmin displays a Personal API key once. In Garmin Connect Web, open **Profile & Account → Settings → Personal API Key**, create the key, then enter it at the hidden prompt. Details: [Garmin API key setup](docs/garmin-api-key.md).
