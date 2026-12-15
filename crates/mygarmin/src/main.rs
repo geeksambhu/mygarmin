@@ -330,7 +330,7 @@ async fn run() -> Result<(), AppError> {
     match cli.command {
         CommandKind::Init => {
             println!(
-                "Garmin Connect Personal API key setup\n\nCreate your key at: https://connect.garmin.com/modern/settings/personal-api-key\nGarmin shows the key once. Keep it private; MyGarmin stores it in the operating system credential store."
+                "Garmin Connect Personal API key setup\n\nSign in at https://connect.garmin.com/ and open Profile & Account → Settings → Personal API Key. Garmin shows the key once. Keep it private; MyGarmin stores it in the operating system credential store."
             );
             let config = prompt_preferences()?;
             return auth_login_with_config(config).await;

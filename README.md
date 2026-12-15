@@ -20,13 +20,13 @@ Privacy-first Garmin Connect Personal API client, MCP stdio server, CLI, and Age
 Install Rust 2024 toolchain, then:
 
 ```sh
-cargo install --git https://github.com/geeksambhu/mygarmin --tag v0.1.0-alpha.4 --locked mygarmin
+cargo install --git https://github.com/geeksambhu/mygarmin --tag v0.1.0-alpha.5 --locked mygarmin
 mygarmin init
 mygarmin doctor
 mygarmin today --json
 ```
 
-Garmin displays a Personal API key once. Create one from Garmin Connect's [Personal API Key page](https://connect.garmin.com/modern/settings/personal-api-key), then enter it at the hidden prompt. Details: [Garmin API key setup](docs/garmin-api-key.md).
+Garmin displays a Personal API key once. In Garmin Connect Web, open **Profile & Account → Settings → Personal API Key**, create the key, then enter it at the hidden prompt. Details: [Garmin API key setup](docs/garmin-api-key.md).
 
 Try synthetic output without credentials:
 

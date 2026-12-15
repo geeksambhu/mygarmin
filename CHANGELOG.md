@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-alpha.5
+
+- Update CLI and installation guidance to Garmin's current documented Personal API key navigation.
+- Keep the release prerelease while live Garmin, Cloudflare Portal, and ChatGPT connections await owner setup.
+
 ## 0.1.0-alpha.4
 
 - Add digest-pinned, non-root Linux container build and hardened Docker Compose deployment for x86_64 and ARM64.
