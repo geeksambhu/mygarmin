@@ -1,0 +1,36 @@
+[Unit]
+Description=Dedicated Cloudflare Tunnel connector for MyGarmin
+Wants=network-online.target
+After=network-online.target
+Wants=mygarmin.service
+After=mygarmin.service
+
+[Service]
+Type=simple
+User=cloudflared-mygarmin
+Group=cloudflared-mygarmin
+ExecStart=@CLOUDFLARED_BIN@ tunnel --no-autoupdate run --token-file /etc/cloudflared/mygarmin/token
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadOnlyPaths=/etc/cloudflared/mygarmin
+MemoryMax=128M
+TasksMax=64
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target
