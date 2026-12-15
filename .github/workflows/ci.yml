@@ -21,6 +21,22 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Check locked dependency sources and known malicious releases
         run: python3 scripts/check_rust_supply_chain.py
+      - name: Audit locked Rust dependencies
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/cargo-audit-0.23.0.tgz"
+          install_dir="$RUNNER_TEMP/cargo-audit-0.23.0"
+          curl --fail --location --silent --show-error \
+            https://github.com/RustSec/rustsec/releases/download/cargo-audit/v0.23.0/cargo-audit-x86_64-unknown-linux-gnu-v0.23.0.tgz \
+            --output "$archive"
+          printf '%s  %s\n' \
+            b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59 \
+            "$archive" | sha256sum --check --status
+          mkdir -m 0700 "$install_dir"
+          tar --extract --gzip --file "$archive" --directory "$install_dir" \
+            --strip-components=1 --no-same-owner \
+            cargo-audit-x86_64-unknown-linux-gnu-v0.23.0/cargo-audit
+          "$install_dir/cargo-audit" audit --file Cargo.lock
       - name: Lint
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Test
@@ -41,15 +57,17 @@ jobs:
           install -d -m 0700 "$fixture_dir/data"
           printf '%s\n' 'synthetic-only-not-a-garmin-key' > "$fixture_dir/secrets/garmin-key"
           head -c 32 /dev/urandom > "$fixture_dir/secrets/cache-key"
-          printf '%s\n' 'synthetic-only-origin-token' > "$fixture_dir/secrets/origin-token"
-          chmod 0600 "$fixture_dir/secrets/garmin-key" "$fixture_dir/secrets/cache-key" "$fixture_dir/secrets/origin-token"
+          chmod 0600 "$fixture_dir/secrets/garmin-key" "$fixture_dir/secrets/cache-key"
           MYGARMIN_UID="$(id -u)" \
           MYGARMIN_GID="$(id -g)" \
           MYGARMIN_CONFIG_FILE="$GITHUB_WORKSPACE/config.example.json" \
           MYGARMIN_DATA_DIR="$fixture_dir/data" \
           MYGARMIN_API_KEY_FILE="$fixture_dir/secrets/garmin-key" \
           MYGARMIN_CACHE_KEY_FILE="$fixture_dir/secrets/cache-key" \
-          MYGARMIN_HTTP_BEARER_TOKEN_FILE="$fixture_dir/secrets/origin-token" \
+          MYGARMIN_PUBLIC_URL="https://mygarmin.example.com" \
+          MYGARMIN_ACCESS_TEAM_DOMAIN="https://example.cloudflareaccess.com" \
+          MYGARMIN_ACCESS_AUD="synthetic-audience" \
+          MYGARMIN_ACCESS_OWNER_SUBJECT="synthetic-owner" \
             docker compose --env-file .env.docker.example config --quiet
       - name: Build pinned container image
         run: docker build --tag mygarmin:ci .

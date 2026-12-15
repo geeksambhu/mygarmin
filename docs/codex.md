@@ -21,8 +21,8 @@ Use the executable's absolute path if it is not available through Codex's `PATH`
 
 ## Streamable HTTP
 
-MyGarmin also implements Streamable HTTP. It binds to loopback by default and requires a separate origin bearer. The server does not implement end-user OAuth, so don't expose it directly or put its bearer into a committed config. For remote access, use a gateway that authenticates the owner and supplies the origin bearer upstream; the Cloudflare MCP Portal design is documented but not live-tested.
+MyGarmin also implements Streamable HTTP. It binds to loopback by default and requires Cloudflare Access Managed OAuth with a signed owner assertion validated by the origin. For remote access, use the documented Cloudflare Tunnel and owner-only Access setup; it is not live-tested yet.
 
-Codex supports authenticated Streamable HTTP servers, including OAuth and bearer tokens, but that client support does not add OAuth to MyGarmin. Configure a remote URL only after its HTTPS gateway and owner policy are verified. For a trusted local setup, use the stdio configuration above.
+Codex supports authenticated Streamable HTTP servers, including OAuth. Configure a remote URL only after its HTTPS endpoint, Access identity policy, and assertion validation are verified. For a local setup, use stdio above.
 
 Official setup reference: [Connect Codex to MCP servers](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).

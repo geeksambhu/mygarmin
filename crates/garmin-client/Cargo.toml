@@ -9,7 +9,7 @@ repository.workspace = true
 description = "Read-only Garmin Connect Personal API client"
 
 [dependencies]
-chrono.workspace = true
+jiff.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true
 secrecy = "0.10.3"

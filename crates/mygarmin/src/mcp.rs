@@ -4,8 +4,8 @@ use crate::{
     AppError, Garmin, capabilities, current_date, demo_daily, load_api_key, load_config,
     redact_location_in_place,
 };
-use chrono::{NaiveDate, Utc};
-use garmin_client::{ActivitySearch, endpoint, menstrual_endpoint};
+use garmin_client::{ActivitySearch, menstrual_endpoint};
+use jiff::{Timestamp, ToSpan, civil::Date};
 use mygarmin_storage::Cache;
 use rmcp::schemars::JsonSchema;
 use rmcp::{
@@ -74,18 +74,34 @@ pub(crate) struct CacheInfo {
     pub(crate) retrieved_at: String,
 }
 
-pub(crate) async fn query_data(
+#[derive(Clone, Copy)]
+struct QueryFilters<'a> {
+    activity_search: Option<&'a ActivitySearch>,
+    sports: &'a [String],
+}
+
+fn canonical_sports(sports: &[String]) -> Vec<String> {
+    sports
+        .iter()
+        .map(|sport| sport.trim().to_ascii_uppercase())
+        .collect()
+}
+
+async fn query_data(
     server: &MyGarmin,
     name: &str,
     date: &str,
     activity_id: Option<&str>,
     days: u16,
-    activity_search: Option<&ActivitySearch>,
+    filters: QueryFilters<'_>,
     cache: Option<Arc<Cache>>,
 ) -> Result<(Value, CacheInfo), McpError> {
+    let sports = canonical_sports(filters.sports);
     let key = format!(
-        "v1|{name}|{date}|{}|{days}|{activity_search:?}",
-        activity_id.unwrap_or_default()
+        "v1|{name}|{date}|{}|{days}|{:?}|{:?}",
+        activity_id.unwrap_or_default(),
+        filters.activity_search,
+        sports,
     );
     if let Some(cache) = cache.as_ref() {
         let cache_for_worker = Arc::clone(cache);
@@ -115,13 +131,21 @@ pub(crate) async fn query_data(
     }
 
     let client = server.client().await.map_err(mcp_error)?;
-    let mut data = endpoint(&client, name, date, activity_id, days, activity_search)
-        .await
-        .map_err(mcp_error)?;
+    let mut data = garmin_client::endpoint_with_vo2_sports(
+        &client,
+        name,
+        date,
+        activity_id,
+        days,
+        filters.activity_search,
+        &sports,
+    )
+    .await
+    .map_err(mcp_error)?;
     if name == "activity" || name == "activities" || name == "activity_workouts" {
         redact_location_in_place(&mut data);
     }
-    let retrieved_at = Utc::now().to_rfc3339();
+    let retrieved_at = Timestamp::now().to_string();
     let cache_enabled = cache.is_some();
     if let Some(cache) = cache {
         let cache_entry = json!({"data": data, "retrieved_at_utc": retrieved_at});
@@ -155,6 +179,7 @@ pub(crate) async fn query_for_cli(
     activity_id: Option<&str>,
     days: u16,
     activity_search: Option<&ActivitySearch>,
+    sports: &[String],
     cache_enabled: bool,
 ) -> Result<(Value, CacheInfo), AppError> {
     let server = MyGarmin::new();
@@ -165,7 +190,10 @@ pub(crate) async fn query_for_cli(
         date,
         activity_id,
         days,
-        activity_search,
+        QueryFilters {
+            activity_search,
+            sports,
+        },
         cache,
     )
     .await
@@ -246,8 +274,8 @@ struct ComparePeriodsArgs {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DateRange {
-    start: NaiveDate,
-    end: NaiveDate,
+    start: Date,
+    end: Date,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -330,6 +358,8 @@ struct HealthMetricArgs {
     date: Option<String>,
     /// Calendar days for range metrics. Omit for a seven-day default; the maximum varies by metric.
     days: Option<u16>,
+    /// Optional Garmin sport identifiers for VO₂ max, for example RUNNING or CYCLING.
+    sports: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
@@ -482,7 +512,7 @@ impl MyGarmin {
         Parameters(args): Parameters<DateArgs>,
     ) -> Result<CallToolResult, McpError> {
         let date = parse_date(args.date).map_err(mcp_error)?;
-        tool_result(self, "daily_summary", Some(&date), None, 1, None).await
+        tool_result(self, "daily_summary", Some(&date), None, 1, None, &[]).await
     }
 
     #[tool(
@@ -499,7 +529,16 @@ impl MyGarmin {
         Parameters(args): Parameters<DailySummaryRangeArgs>,
     ) -> Result<CallToolResult, McpError> {
         let (end_date, days) = daily_summary_range(args)?;
-        tool_result(self, "daily_summaries", Some(&end_date), None, days, None).await
+        tool_result(
+            self,
+            "daily_summaries",
+            Some(&end_date),
+            None,
+            days,
+            None,
+            &[],
+        )
+        .await
     }
 
     #[tool(
@@ -516,10 +555,10 @@ impl MyGarmin {
         Parameters(args): Parameters<DateArgs>,
     ) -> Result<CallToolResult, McpError> {
         let end_date = parse_date(args.date).map_err(mcp_error)?;
-        let end = NaiveDate::parse_from_str(&end_date, "%Y-%m-%d")
+        let end = Date::strptime("%Y-%m-%d", &end_date)
             .map_err(|_| McpError::invalid_params("date must use YYYY-MM-DD", None))?;
-        end.checked_sub_signed(chrono::Duration::days(13))
-            .ok_or_else(|| McpError::invalid_params("date is outside the supported range", None))?;
+        end.checked_sub(13.days())
+            .map_err(|_| McpError::invalid_params("date is outside the supported range", None))?;
         let demo = env::var("MYGARMIN_DEMO").as_deref() == Ok("1");
         let (records, cache_info) = if demo {
             (
@@ -527,13 +566,25 @@ impl MyGarmin {
                 CacheInfo {
                     enabled: false,
                     hit: false,
-                    retrieved_at: Utc::now().to_rfc3339(),
+                    retrieved_at: Timestamp::now().to_string(),
                 },
             )
         } else {
             let config = load_config().map_err(mcp_error)?;
             let cache = self.cache(config.cache_enabled).await.map_err(mcp_error)?;
-            query_data(self, "daily_summaries", &end_date, None, 14, None, cache).await?
+            query_data(
+                self,
+                "daily_summaries",
+                &end_date,
+                None,
+                14,
+                QueryFilters {
+                    activity_search: None,
+                    sports: &[],
+                },
+                cache,
+            )
+            .await?
         };
         let mut response = weekly_report(&records, end)
             .ok_or_else(|| McpError::invalid_params("date is outside the supported range", None))?;
@@ -570,11 +621,11 @@ impl MyGarmin {
             ));
         }
         let end_date = parse_date(args.end_date).map_err(mcp_error)?;
-        let end = NaiveDate::parse_from_str(&end_date, "%Y-%m-%d")
+        let end = Date::strptime("%Y-%m-%d", &end_date)
             .map_err(|_| McpError::invalid_params("end_date must use YYYY-MM-DD", None))?;
         let start = end
-            .checked_sub_signed(chrono::Duration::days(i64::from(days - 1)))
-            .ok_or_else(|| McpError::invalid_params("date range is out of bounds", None))?;
+            .checked_sub(i64::from(days - 1).days())
+            .map_err(|_| McpError::invalid_params("date range is out of bounds", None))?;
         let demo = env::var("MYGARMIN_DEMO").as_deref() == Ok("1");
         let (records, cache_info) = if demo {
             (
@@ -582,13 +633,25 @@ impl MyGarmin {
                 CacheInfo {
                     enabled: false,
                     hit: false,
-                    retrieved_at: Utc::now().to_rfc3339(),
+                    retrieved_at: Timestamp::now().to_string(),
                 },
             )
         } else {
             let config = load_config().map_err(mcp_error)?;
             let cache = self.cache(config.cache_enabled).await.map_err(mcp_error)?;
-            query_data(self, "daily_summaries", &end_date, None, days, None, cache).await?
+            query_data(
+                self,
+                "daily_summaries",
+                &end_date,
+                None,
+                days,
+                QueryFilters {
+                    activity_search: None,
+                    sports: &[],
+                },
+                cache,
+            )
+            .await?
         };
         let analytics = summarize(&records, args.metric.metric(), start, end);
         let mut response = json!({
@@ -618,13 +681,13 @@ impl MyGarmin {
     ) -> Result<CallToolResult, McpError> {
         let days = args.days.unwrap_or(28);
         let end_date = parse_date(args.end_date).map_err(mcp_error)?;
-        let end = NaiveDate::parse_from_str(&end_date, "%Y-%m-%d")
+        let end = Date::strptime("%Y-%m-%d", &end_date)
             .map_err(|_| McpError::invalid_params("end_date must use YYYY-MM-DD", None))?;
         let ComparisonRanges { current, previous } = comparison_ranges(end, days)?;
 
         let demo = env::var("MYGARMIN_DEMO").as_deref() == Ok("1");
         let (current_data, current_cache, previous_data, previous_cache) = if demo {
-            let now = Utc::now().to_rfc3339();
+            let now = Timestamp::now().to_string();
             let current_data = synthetic_daily_summaries(end, days);
             let previous_data = synthetic_daily_summaries(previous.end, days);
             let cache = || CacheInfo {
@@ -642,7 +705,10 @@ impl MyGarmin {
                 &end_date,
                 None,
                 days,
-                None,
+                QueryFilters {
+                    activity_search: None,
+                    sports: &[],
+                },
                 cache.clone(),
             )
             .await?;
@@ -652,7 +718,10 @@ impl MyGarmin {
                 &previous.end.to_string(),
                 None,
                 days,
-                None,
+                QueryFilters {
+                    activity_search: None,
+                    sports: &[],
+                },
                 cache,
             )
             .await?;
@@ -707,7 +776,7 @@ impl MyGarmin {
         Parameters(args): Parameters<DateArgs>,
     ) -> Result<CallToolResult, McpError> {
         let date = parse_date(args.date).map_err(mcp_error)?;
-        tool_result(self, "sleep", Some(&date), None, 1, None).await
+        tool_result(self, "sleep", Some(&date), None, 1, None, &[]).await
     }
 
     #[tool(
@@ -737,7 +806,7 @@ impl MyGarmin {
             args.activity_sub_type,
         )
         .map_err(mcp_error)?;
-        tool_result(self, "activities", None, None, days, Some(search)).await
+        tool_result(self, "activities", None, None, days, Some(search), &[]).await
     }
 
     #[tool(
@@ -753,7 +822,16 @@ impl MyGarmin {
         &self,
         Parameters(args): Parameters<ActivityArgs>,
     ) -> Result<CallToolResult, McpError> {
-        tool_result(self, "activity", None, Some(&args.activity_id), 1, None).await
+        tool_result(
+            self,
+            "activity",
+            None,
+            Some(&args.activity_id),
+            1,
+            None,
+            &[],
+        )
+        .await
     }
 
     #[tool(
@@ -800,7 +878,20 @@ impl MyGarmin {
                 None,
             ));
         }
-        tool_result(self, metric, Some(&date), None, days, None).await
+        let sports = args.sports.unwrap_or_default();
+        if env::var("MYGARMIN_DEMO").as_deref() == Ok("1") && !sports.is_empty() {
+            return Err(McpError::invalid_params(
+                "sport filtering is not simulated in demo mode",
+                None,
+            ));
+        }
+        if !sports.is_empty() && metric != "vo2_max" {
+            return Err(McpError::invalid_params(
+                "sports is only valid for the vo2_max metric",
+                None,
+            ));
+        }
+        tool_result(self, metric, Some(&date), None, days, None, &sports).await
     }
 
     #[tool(
@@ -823,6 +914,7 @@ impl MyGarmin {
             Some(&args.activity_id),
             1,
             None,
+            &[],
         )
         .await
     }
@@ -840,7 +932,7 @@ impl MyGarmin {
         &self,
         Parameters(_args): Parameters<NoArgs>,
     ) -> Result<CallToolResult, McpError> {
-        tool_result(self, "activity_types", None, None, 1, None).await
+        tool_result(self, "activity_types", None, None, 1, None, &[]).await
     }
 
     #[tool(
@@ -897,7 +989,7 @@ fn mcp_error(error: impl std::fmt::Display) -> McpError {
 
 fn daily_summary_range(args: DailySummaryRangeArgs) -> Result<(String, u16), McpError> {
     let end_date = parse_date(args.end_date).map_err(mcp_error)?;
-    let end = NaiveDate::parse_from_str(&end_date, "%Y-%m-%d")
+    let end = Date::strptime("%Y-%m-%d", &end_date)
         .map_err(|_| McpError::invalid_params("end_date must use YYYY-MM-DD", None))?;
     let days = if let Some(start_date) = args.start_date {
         if args.days.is_some() {
@@ -907,9 +999,18 @@ fn daily_summary_range(args: DailySummaryRangeArgs) -> Result<(String, u16), Mcp
             ));
         }
         let start_date = parse_date(Some(start_date)).map_err(mcp_error)?;
-        let start = NaiveDate::parse_from_str(&start_date, "%Y-%m-%d")
+        let start = Date::strptime("%Y-%m-%d", &start_date)
             .map_err(|_| McpError::invalid_params("start_date must use YYYY-MM-DD", None))?;
-        let inclusive_days = end.signed_duration_since(start).num_days() + 1;
+        let inclusive_days = start
+            .until(end)
+            .map_err(|_| {
+                McpError::invalid_params(
+                    "start_date and end_date are outside the supported range",
+                    None,
+                )
+            })?
+            .get_days()
+            + 1;
         u16::try_from(inclusive_days)
             .ok()
             .filter(|days| (1..=90).contains(days))
@@ -932,7 +1033,7 @@ fn daily_summary_range(args: DailySummaryRangeArgs) -> Result<(String, u16), Mcp
     Ok((end_date, days))
 }
 
-fn comparison_ranges(end: NaiveDate, days: u16) -> Result<ComparisonRanges, McpError> {
+fn comparison_ranges(end: Date, days: u16) -> Result<ComparisonRanges, McpError> {
     if !matches!(days, 7 | 14 | 28 | 90) {
         return Err(McpError::invalid_params(
             "days must be one of 7, 14, 28, or 90",
@@ -940,14 +1041,14 @@ fn comparison_ranges(end: NaiveDate, days: u16) -> Result<ComparisonRanges, McpE
         ));
     }
     let current_start = end
-        .checked_sub_signed(chrono::Duration::days(i64::from(days - 1)))
-        .ok_or_else(|| McpError::invalid_params("date range is out of bounds", None))?;
+        .checked_sub(i64::from(days - 1).days())
+        .map_err(|_| McpError::invalid_params("date range is out of bounds", None))?;
     let previous_end = current_start
-        .pred_opt()
-        .ok_or_else(|| McpError::invalid_params("date range is out of bounds", None))?;
+        .checked_sub(1.days())
+        .map_err(|_| McpError::invalid_params("date range is out of bounds", None))?;
     let previous_start = previous_end
-        .checked_sub_signed(chrono::Duration::days(i64::from(days - 1)))
-        .ok_or_else(|| McpError::invalid_params("date range is out of bounds", None))?;
+        .checked_sub(i64::from(days - 1).days())
+        .map_err(|_| McpError::invalid_params("date range is out of bounds", None))?;
     Ok(ComparisonRanges {
         current: DateRange {
             start: current_start,
@@ -960,11 +1061,11 @@ fn comparison_ranges(end: NaiveDate, days: u16) -> Result<ComparisonRanges, McpE
     })
 }
 
-pub(crate) fn synthetic_daily_summaries(end: NaiveDate, days: u16) -> Value {
+pub(crate) fn synthetic_daily_summaries(end: Date, days: u16) -> Value {
     let rows: Vec<Value> = (0..days)
         .rev()
         .map(|offset| {
-            let date = end - chrono::Duration::days(i64::from(offset));
+            let date = end.checked_sub(i64::from(offset).days()).unwrap_or(end);
             json!({
                 "calendarDate": date.to_string(),
                 "movement": {"steps": {"value": 6000 + i64::from(offset) * 200, "distanceInMeters": 4500 + i64::from(offset) * 150}},
@@ -985,6 +1086,7 @@ async fn tool_result(
     activity_id: Option<&str>,
     days: u16,
     activity_search: Option<ActivitySearch>,
+    sports: &[String],
 ) -> Result<CallToolResult, McpError> {
     let demo = env::var("MYGARMIN_DEMO").as_deref() == Ok("1");
     let query_date = date.map(str::to_owned).unwrap_or_else(current_date);
@@ -996,25 +1098,25 @@ async fn tool_result(
     let configured_units = config.as_ref().map(|config| config.units.as_str());
     let (data, cache_info) = if demo {
         if name == "daily_summaries" {
-            let end = NaiveDate::parse_from_str(&query_date, "%Y-%m-%d")
+            let end = Date::strptime("%Y-%m-%d", &query_date)
                 .map_err(|_| McpError::invalid_params("date must use YYYY-MM-DD", None))?;
             (
                 synthetic_daily_summaries(end, days),
                 CacheInfo {
                     enabled: false,
                     hit: false,
-                    retrieved_at: Utc::now().to_rfc3339(),
+                    retrieved_at: Timestamp::now().to_string(),
                 },
             )
         } else {
             (
-                demo_response(name).ok_or_else(|| {
+                demo_response_for_date(name, &query_date).ok_or_else(|| {
                     McpError::invalid_params("This tool has no demo fixture", None)
                 })?,
                 CacheInfo {
                     enabled: false,
                     hit: false,
-                    retrieved_at: Utc::now().to_rfc3339(),
+                    retrieved_at: Timestamp::now().to_string(),
                 },
             )
         }
@@ -1029,7 +1131,10 @@ async fn tool_result(
             &query_date,
             activity_id,
             days,
-            activity_search.as_ref(),
+            QueryFilters {
+                activity_search: activity_search.as_ref(),
+                sports,
+            },
             cache,
         )
         .await?
@@ -1062,12 +1167,11 @@ pub(crate) fn requested_period(
             date.map(str::to_owned).unwrap_or_else(current_date)
         }
         "daily_summaries" => {
-            let Some(end) = date.and_then(|date| NaiveDate::parse_from_str(date, "%Y-%m-%d").ok())
-            else {
+            let Some(end) = date.and_then(|date| Date::strptime("%Y-%m-%d", date).ok()) else {
                 return format!("last_{days}_calendar_days");
             };
             let start = end
-                .checked_sub_signed(chrono::Duration::days(i64::from(days.saturating_sub(1))))
+                .checked_sub(i64::from(days.saturating_sub(1)).days())
                 .unwrap_or(end);
             format!("{start}..{end}")
         }
@@ -1101,7 +1205,7 @@ pub(crate) fn response_envelope(
     json!({
         "requested_period": period,
         "source": if demo { "synthetic demonstration data" } else { "Garmin Connect Personal API" },
-        "retrieved_at_utc": Utc::now().to_rfc3339(),
+        "retrieved_at_utc": Timestamp::now().to_string(),
         "freshness": if demo { "synthetic" } else { "retrieved now; Garmin source synchronization age is not reported by this endpoint" },
         "classification": if demo { "Synthetic demonstration data; not a Garmin API response" } else { "Garmin-reported values; unnormalized API response" },
         "configured_units": configured_units,
@@ -1156,6 +1260,14 @@ pub(crate) fn demo_response(name: &str) -> Option<Value> {
     })
 }
 
+pub(crate) fn demo_response_for_date(name: &str, date: &str) -> Option<Value> {
+    let mut response = demo_response(name)?;
+    if matches!(name, "daily_summary" | "sleep") {
+        response["date"] = Value::String(date.to_owned());
+    }
+    Some(response)
+}
+
 pub(crate) async fn serve_stdio() -> Result<(), AppError> {
     let service = MyGarmin::new()
         .serve(rmcp::transport::stdio())
@@ -1171,6 +1283,12 @@ pub(crate) async fn serve_stdio() -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn canonical_sports_normalize_case_and_surrounding_whitespace() {
+        let input = vec![" running ".to_owned(), "CYCLING".to_owned()];
+        assert_eq!(canonical_sports(&input), ["RUNNING", "CYCLING"]);
+    }
 
     #[test]
     fn cached_response_reports_original_retrieval_time_and_unknown_sync_freshness() {
@@ -1254,23 +1372,14 @@ mod tests {
 
     #[test]
     fn comparison_ranges_are_adjacent_and_equal_length() {
-        let end = NaiveDate::from_ymd_opt(2026, 6, 17).unwrap();
+        let end = Date::new(2026, 6, 17).unwrap();
         let ComparisonRanges { current, previous } = comparison_ranges(end, 7).unwrap();
         assert_eq!(current.start.to_string(), "2026-06-11");
         assert_eq!(current.end, end);
         assert_eq!(previous.end.to_string(), "2026-06-10");
         assert_eq!(previous.start.to_string(), "2026-06-04");
-        assert_eq!(
-            current.end.signed_duration_since(current.start).num_days(),
-            6
-        );
-        assert_eq!(
-            previous
-                .end
-                .signed_duration_since(previous.start)
-                .num_days(),
-            6
-        );
+        assert_eq!(current.start.until(current.end).unwrap().get_days(), 6);
+        assert_eq!(previous.start.until(previous.end).unwrap().get_days(), 6);
         assert!(comparison_ranges(end, 8).is_err());
     }
 
@@ -1283,8 +1392,17 @@ mod tests {
     }
 
     #[test]
+    fn single_day_demo_fixture_uses_the_requested_local_date() {
+        for name in ["daily_summary", "sleep"] {
+            let response = demo_response_for_date(name, "2026-12-15").unwrap();
+            assert_eq!(response["date"], "2026-12-15");
+            assert_eq!(response["demo"], true);
+        }
+    }
+
+    #[test]
     fn weekly_report_demo_matches_published_synthetic_example() {
-        let end = NaiveDate::from_ymd_opt(2026, 6, 17).unwrap();
+        let end = Date::new(2026, 6, 17).unwrap();
         let records = synthetic_daily_summaries(end, 14);
         let report = weekly_report(&records, end).unwrap();
         assert_eq!(report["current_period"]["start_date"], "2026-06-11");

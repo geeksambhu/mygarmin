@@ -1,4 +1,4 @@
-use chrono::NaiveDate;
+use jiff::{Timestamp, ToSpan, civil::Date, fmt::rfc2822};
 use reqwest::{Client, StatusCode, header};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
@@ -282,9 +282,9 @@ fn retry_delay(response: &reqwest::Response, attempt: u8) -> Option<Duration> {
 
 fn retry_after_seconds(value: &str) -> Option<u64> {
     value.parse::<u64>().ok().or_else(|| {
-        chrono::DateTime::parse_from_rfc2822(value)
+        rfc2822::parse(value)
             .ok()
-            .map(|at| (at.timestamp() - chrono::Utc::now().timestamp()).max(0) as u64)
+            .map(|at| (at.timestamp().as_second() - Timestamp::now().as_second()).max(0) as u64)
     })
 }
 
@@ -335,6 +335,22 @@ pub async fn endpoint(
     days: u16,
     activity_search: Option<&ActivitySearch>,
 ) -> Result<Value, GarminError> {
+    endpoint_with_vo2_sports(client, name, date, activity_id, days, activity_search, &[]).await
+}
+
+/// Query a documented Garmin endpoint, optionally filtering VO₂ max by sport.
+/// Garmin's Swagger describes `sport` as an array but does not publish a
+/// closed enum, so accept a small set of conservative uppercase identifiers.
+pub async fn endpoint_with_vo2_sports(
+    client: &Garmin,
+    name: &str,
+    date: &str,
+    activity_id: Option<&str>,
+    days: u16,
+    activity_search: Option<&ActivitySearch>,
+    sports: &[String],
+) -> Result<Value, GarminError> {
+    let sports = validate_vo2_sports(name, sports)?;
     let today = date.to_owned();
     match name {
         "daily_summary" => {
@@ -359,13 +375,11 @@ pub async fn endpoint(
                     "Daily summary range must be between 1 and 90 days.".into(),
                 ));
             }
-            let end = NaiveDate::parse_from_str(&today, "%Y-%m-%d")
+            let end = Date::strptime("%Y-%m-%d", &today)
                 .map_err(|_| AppError::Message("Date must use YYYY-MM-DD.".into()))?;
-            let start = end
-                .checked_sub_signed(chrono::Duration::days(i64::from(days - 1)))
-                .ok_or_else(|| {
-                    AppError::Message("Date range is outside supported calendar range.".into())
-                })?;
+            let start = end.checked_sub(i64::from(days - 1).days()).map_err(|_| {
+                AppError::Message("Date range is outside supported calendar range.".into())
+            })?;
             let (start, end) = (start.to_string(), end.to_string());
             client
                 .get(
@@ -400,11 +414,11 @@ pub async fn endpoint(
                     "The {name} range must be between 1 and {maximum} days."
                 )));
             }
-            let end = NaiveDate::parse_from_str(&today, "%Y-%m-%d")
+            let end = Date::strptime("%Y-%m-%d", &today)
                 .map_err(|_| AppError::Message("Date must use YYYY-MM-DD.".into()))?;
             let start = end
-                .checked_sub_signed(chrono::Duration::days(days.saturating_sub(1) as i64))
-                .ok_or_else(|| {
+                .checked_sub(i64::from(days.saturating_sub(1)).days())
+                .map_err(|_| {
                     AppError::Message("Date range is outside supported calendar range.".into())
                 })?;
             let (start, end) = (start.to_string(), end.to_string());
@@ -464,10 +478,14 @@ pub async fn endpoint(
                         .await
                 }
                 "vo2_max" => {
+                    let mut query = Vec::with_capacity(sports.len());
+                    for sport in &sports {
+                        query.push(("sport", sport.as_str()));
+                    }
                     client
                         .get(
                             &format!("/metrics-service/metrics/maxmet/daily/{start}/{end}"),
-                            &[],
+                            &query,
                         )
                         .await
                 }
@@ -551,10 +569,10 @@ pub async fn endpoint(
                 .await
         }
         "activities" => {
-            let since = NaiveDate::parse_from_str(&today, "%Y-%m-%d")
+            let since = Date::strptime("%Y-%m-%d", &today)
                 .map_err(|_| AppError::Message("Date must use YYYY-MM-DD.".into()))?
-                .checked_sub_signed(chrono::Duration::days(days.saturating_sub(1) as i64))
-                .ok_or_else(|| {
+                .checked_sub(i64::from(days.saturating_sub(1)).days())
+                .map_err(|_| {
                     AppError::Message("Date range is outside supported calendar range.".into())
                 })?
                 .to_string();
@@ -596,13 +614,50 @@ pub async fn endpoint(
     }
 }
 
+fn validate_vo2_sports(name: &str, sports: &[String]) -> Result<Vec<String>, GarminError> {
+    if sports.is_empty() {
+        return Ok(Vec::new());
+    }
+    if name != "vo2_max" {
+        return Err(AppError::Message(
+            "Sport filters are only supported for the VO₂ max metric.".into(),
+        ));
+    }
+    if sports.len() > 8 {
+        return Err(AppError::Message(
+            "At most eight VO₂ max sport filters may be provided.".into(),
+        ));
+    }
+    let mut validated = Vec::with_capacity(sports.len());
+    for sport in sports {
+        let normalized = sport.trim().to_ascii_uppercase();
+        if normalized.is_empty()
+            || normalized.len() > 32
+            || !normalized
+                .bytes()
+                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
+        {
+            return Err(AppError::Message(
+                "VO₂ max sport filters must be 1–32 letters, digits, or underscores.".into(),
+            ));
+        }
+        if validated.contains(&normalized) {
+            return Err(AppError::Message(
+                "VO₂ max sport filters must be unique.".into(),
+            ));
+        }
+        validated.push(normalized);
+    }
+    Ok(validated)
+}
+
 pub async fn menstrual_endpoint(
     client: &Garmin,
     view: &str,
     calendar_date: &str,
     today_date: Option<&str>,
 ) -> Result<Value, GarminError> {
-    NaiveDate::parse_from_str(calendar_date, "%Y-%m-%d")
+    Date::strptime("%Y-%m-%d", calendar_date)
         .map_err(|_| AppError::Message("Date must use YYYY-MM-DD.".into()))?;
     match view {
         "summary" => {
@@ -615,7 +670,7 @@ pub async fn menstrual_endpoint(
         }
         "day_view" => {
             let today = today_date.unwrap_or(calendar_date);
-            NaiveDate::parse_from_str(today, "%Y-%m-%d")
+            Date::strptime("%Y-%m-%d", today)
                 .map_err(|_| AppError::Message("today_date must use YYYY-MM-DD.".into()))?;
             client
                 .get(
@@ -799,7 +854,12 @@ mod tests {
     fn retry_after_accepts_seconds_or_http_dates() {
         assert_eq!(retry_after_seconds("0"), Some(0));
         assert_eq!(retry_after_seconds("invalid"), None);
-        let future = (chrono::Utc::now() + chrono::Duration::seconds(20)).to_rfc2822();
+        let future = Timestamp::now()
+            .checked_add(20.seconds())
+            .unwrap()
+            .in_tz("UTC")
+            .unwrap();
+        let future = rfc2822::to_string(&future).unwrap();
         assert!(retry_after_seconds(&future).is_some_and(|seconds| seconds <= 20));
     }
 
@@ -1060,6 +1120,7 @@ mod tests {
             "/periodichealth-service/menstrualcycle/summary/2026-12-15",
             "/periodichealth-service/menstrualcycle/dayview/2026-12-15?todayDate=2026-12-15",
             "/activity-service/activity/9001001/workouts",
+            "/metrics-service/metrics/maxmet/daily/2026-12-14/2026-12-15?sport=RUNNING&sport=CYCLING",
         ];
         let server_expected = expected;
         let server = tokio::spawn(async move {
@@ -1150,6 +1211,17 @@ mod tests {
         endpoint(&client, "activity_workouts", date, Some("9001001"), 1, None)
             .await
             .unwrap();
+        endpoint_with_vo2_sports(
+            &client,
+            "vo2_max",
+            date,
+            None,
+            2,
+            None,
+            &["running".into(), "cycling".into()],
+        )
+        .await
+        .unwrap();
         assert!(
             endpoint(&client, "steps", date, None, 29, None)
                 .await
@@ -1158,6 +1230,9 @@ mod tests {
         assert!(ActivitySearch::new(0, 101, None, None).is_err());
         assert!(ActivitySearch::new(0, 1, Some("run/../profile".into()), None).is_err());
         assert!(ActivitySearch::new(10_001, 1, None, None).is_err());
+        assert!(validate_vo2_sports("steps", &["RUNNING".into()]).is_err());
+        assert!(validate_vo2_sports("vo2_max", &["RUNNING&x=y".into()]).is_err());
+        assert!(validate_vo2_sports("vo2_max", &["RUNNING".into(), "RUNNING".into()]).is_err());
         server.await.unwrap();
     }
 }

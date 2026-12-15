@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-alpha.11 - 2026-12-15
+
+- Replace static remote bearer authentication with Cloudflare Access Managed OAuth and strict signed owner assertion validation.
+- Add bounded Cloudflare JWKS retrieval, rotation handling, audience/issuer/time checks, and synthetic auth coverage.
+- Isolate Linux Garmin key files from desktop keyring dependencies and harden versioned Raspberry Pi installation.
+- Update Cloudflare, ChatGPT, privacy, and deployment documentation for the direct Access OAuth flow.
+- Live Garmin, Cloudflare OAuth, and ChatGPT sign-in remain unverified; see [deployment limitations](docs/cloudflare-tunnel.md).
+
 ## 0.1.0-alpha.10 - 2026-12-15
 
 - Add a compact adjacent-week MCP report over seven documented Garmin daily fields, preserving sample counts and missing-data warnings.

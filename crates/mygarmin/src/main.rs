@@ -1,7 +1,6 @@
-use chrono::{NaiveDate, Utc};
-use chrono_tz::Tz;
 use clap::{Parser, Subcommand, ValueEnum};
 use garmin_client::{ActivitySearch, GarminError};
+use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use mygarmin_storage::{Cache, CacheError};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
@@ -241,16 +240,21 @@ pub(crate) fn current_date() -> String {
                     .map(str::to_owned)
             })
     });
+    let now = Timestamp::now();
     timezone
-        .and_then(|timezone| timezone.parse::<Tz>().ok())
-        .map(|timezone| Utc::now().with_timezone(&timezone).date_naive())
-        .unwrap_or_else(|| Utc::now().date_naive())
-        .to_string()
+        .and_then(|timezone| now.in_tz(&timezone).ok())
+        .map(|date| date.date().to_string())
+        .unwrap_or_else(|| {
+            now.in_tz("UTC")
+                .expect("UTC timezone is built in")
+                .date()
+                .to_string()
+        })
 }
 
 pub(crate) fn parse_date(value: Option<String>) -> Result<String, AppError> {
     let date = value.unwrap_or_else(current_date);
-    NaiveDate::parse_from_str(&date, "%Y-%m-%d")
+    Date::strptime("%Y-%m-%d", &date)
         .map_err(|_| AppError::Message("Date must use YYYY-MM-DD.".into()))?;
     Ok(date)
 }
@@ -294,7 +298,7 @@ fn parse_config(bytes: &[u8]) -> Result<Config, AppError> {
             "The MyGarmin configuration is invalid JSON. Run `mygarmin init` to rebuild it.".into(),
         )
     })?;
-    if config.timezone.parse::<Tz>().is_err() {
+    if TimeZone::get(&config.timezone).is_err() {
         return Err(AppError::Message(
             "Configured timezone must be a valid IANA timezone such as Europe/London or UTC."
                 .into(),
@@ -374,6 +378,7 @@ fn save_config(path: &Path, config: &Config) -> Result<(), AppError> {
     Ok(())
 }
 
+#[cfg(not(target_os = "linux"))]
 fn credential_entry() -> Result<keyring::Entry, AppError> {
     keyring::Entry::new("mygarmin", "garmin-personal-api-key")
         .map_err(|_| AppError::Message("The operating system credential store is unavailable. Configure a protected secret file for headless deployments.".into()))
@@ -384,9 +389,19 @@ pub(crate) fn load_api_key() -> Result<SecretString, AppError> {
         let path = PathBuf::from(path);
         return read_protected_secret_file(&path, "Garmin API key");
     }
-    credential_entry()?.get_password()
-        .map(SecretString::from)
-        .map_err(|_| AppError::Message("Garmin credentials are not available in the operating system keychain. Run `mygarmin auth login`.".into()))
+    #[cfg(target_os = "linux")]
+    {
+        Err(AppError::Message(
+            "Linux uses a protected API-key file. Set MYGARMIN_API_KEY_FILE to a regular mode-0600 file.".into(),
+        ))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        credential_entry()?
+            .get_password()
+            .map(SecretString::from)
+            .map_err(|_| AppError::Message("Garmin credentials are not available in the operating system keychain. Run `mygarmin auth login`.".into()))
+    }
 }
 
 pub(crate) fn read_protected_secret_file(
@@ -430,11 +445,21 @@ fn store_api_key(key: &str) -> Result<(), AppError> {
     if let Some(path) = env::var_os("MYGARMIN_API_KEY_FILE") {
         return write_secret_file(Path::new(&path), key);
     }
-    credential_entry()?.set_password(key).map_err(|_| {
-        AppError::Message(
-            "Could not save the API key in the operating system credential store.".into(),
-        )
-    })
+    #[cfg(target_os = "linux")]
+    {
+        let _ = key;
+        Err(AppError::Message(
+            "Linux uses a protected API-key file. Set MYGARMIN_API_KEY_FILE before running `mygarmin auth login`.".into(),
+        ))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        credential_entry()?.set_password(key).map_err(|_| {
+            AppError::Message(
+                "Could not save the API key in the operating system credential store.".into(),
+            )
+        })
+    }
 }
 
 fn write_secret_file(path: &Path, key: &str) -> Result<(), AppError> {
@@ -612,6 +637,9 @@ enum CommandKind {
         /// Number of calendar days for range metrics; locally capped at 90.
         #[arg(long)]
         days: Option<u16>,
+        /// Garmin sport identifier; repeat for multiple values. Only valid with vo2-max.
+        #[arg(long = "sport")]
+        sports: Vec<String>,
         #[arg(long)]
         json: bool,
     },
@@ -794,12 +822,23 @@ async fn run() -> Result<(), AppError> {
             println!("{}", serde_json::to_string_pretty(&capabilities())?);
         }
         CommandKind::Today { json: as_json } => {
-            print_query("daily_summary", None, None, 1, as_json, None).await?
+            print_query("daily_summary", None, None, 1, as_json, None, &[]).await?
         }
         CommandKind::Sleep {
             date,
             json: as_json,
-        } => print_query("sleep", Some(parse_date(date)?), None, 1, as_json, None).await?,
+        } => {
+            print_query(
+                "sleep",
+                Some(parse_date(date)?),
+                None,
+                1,
+                as_json,
+                None,
+                &[],
+            )
+            .await?
+        }
         CommandKind::Activities {
             days,
             offset,
@@ -812,7 +851,7 @@ async fn run() -> Result<(), AppError> {
                 return Err(AppError::Message("--days must be between 1 and 90.".into()));
             }
             let search = ActivitySearch::new(offset, limit, activity_type, activity_sub_type)?;
-            print_query("activities", None, None, days, as_json, Some(search)).await?
+            print_query("activities", None, None, days, as_json, Some(search), &[]).await?
         }
         CommandKind::ExportActivity {
             activity_id,
@@ -845,8 +884,19 @@ async fn run() -> Result<(), AppError> {
             metric,
             date,
             days,
+            sports,
             json: as_json,
         } => {
+            if env::var("MYGARMIN_DEMO").as_deref() == Ok("1") && !sports.is_empty() {
+                return Err(AppError::Message(
+                    "--sport filtering is not simulated in demo mode; unset MYGARMIN_DEMO for Garmin data.".into(),
+                ));
+            }
+            if !sports.is_empty() && !matches!(metric, MetricName::Vo2Max) {
+                return Err(AppError::Message(
+                    "--sport is only valid with --metric vo2-max.".into(),
+                ));
+            }
             let maximum = metric.max_days();
             let days = match days {
                 Some(_) if maximum == 1 => {
@@ -871,6 +921,7 @@ async fn run() -> Result<(), AppError> {
                 days,
                 as_json,
                 None,
+                &sports,
             )
             .await?
         }
@@ -886,13 +937,11 @@ async fn run() -> Result<(), AppError> {
                 ));
             }
             let end_date = parse_date(date)?;
-            let end = NaiveDate::parse_from_str(&end_date, "%Y-%m-%d")
+            let end = Date::strptime("%Y-%m-%d", &end_date)
                 .map_err(|_| AppError::Message("Date must use YYYY-MM-DD.".into()))?;
             let start = end
-                .checked_sub_signed(chrono::Duration::days(i64::from(days - 1)))
-                .ok_or_else(|| {
-                    AppError::Message("Date range is outside supported range.".into())
-                })?;
+                .checked_sub(i64::from(days - 1).days())
+                .map_err(|_| AppError::Message("Date range is outside supported range.".into()))?;
             let demo = env::var("MYGARMIN_DEMO").as_deref() == Ok("1");
             let (records, cache_info) = if demo {
                 (
@@ -900,7 +949,7 @@ async fn run() -> Result<(), AppError> {
                     mcp::CacheInfo {
                         enabled: false,
                         hit: false,
-                        retrieved_at: Utc::now().to_rfc3339(),
+                        retrieved_at: Timestamp::now().to_string(),
                     },
                 )
             } else {
@@ -911,6 +960,7 @@ async fn run() -> Result<(), AppError> {
                     None,
                     days,
                     None,
+                    &[],
                     config.cache_enabled,
                 )
                 .await?
@@ -954,22 +1004,31 @@ async fn run() -> Result<(), AppError> {
                         "Local preferences removed. The API key file was left in place; remove the configured secret file yourself."
                     );
                 } else {
-                    let entry = credential_entry()?;
-                    match entry.delete_credential() {
-                        Ok(()) | Err(keyring::Error::NoEntry) => {}
-                        Err(_) => {
-                            return Err(AppError::Message(
+                    #[cfg(target_os = "linux")]
+                    {
+                        return Err(AppError::Message(
+                            "Linux API keys use MYGARMIN_API_KEY_FILE; remove the protected file yourself.".into(),
+                        ));
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        let entry = credential_entry()?;
+                        match entry.delete_credential() {
+                            Ok(()) | Err(keyring::Error::NoEntry) => {}
+                            Err(_) => {
+                                return Err(AppError::Message(
                                 "Could not remove the Garmin credential from the operating system credential store.".into(),
                             ));
+                            }
                         }
+                        let path = config_path();
+                        if path.exists() {
+                            fs::remove_file(&path)?;
+                        }
+                        println!(
+                            "Local Garmin credential and preferences removed. This does not revoke the key in Garmin Connect."
+                        );
                     }
-                    let path = config_path();
-                    if path.exists() {
-                        fs::remove_file(&path)?;
-                    }
-                    println!(
-                        "Local Garmin credential and preferences removed. This does not revoke the key in Garmin Connect."
-                    );
                 }
             }
         },
@@ -1070,7 +1129,7 @@ fn prompt_preferences() -> Result<Config, AppError> {
         ));
     }
     let timezone = prompt_setting("IANA timezone", &default_timezone())?;
-    if timezone.parse::<Tz>().is_err() {
+    if TimeZone::get(&timezone).is_err() {
         return Err(AppError::Message(
             "Timezone must be a valid IANA timezone such as America/Chicago or UTC.".into(),
         ));
@@ -1162,6 +1221,12 @@ fn prompt_setting(label: &str, default: &str) -> Result<String, AppError> {
 }
 
 async fn auth_login_with_config(config: Config) -> Result<(), AppError> {
+    #[cfg(target_os = "linux")]
+    if env::var_os("MYGARMIN_API_KEY_FILE").is_none() {
+        return Err(AppError::Message(
+            "Set MYGARMIN_API_KEY_FILE to a private mode-0600 file before running `mygarmin init` or `mygarmin auth login` on Linux.".into(),
+        ));
+    }
     let key =
         rpassword::prompt_password("Garmin Personal API key (hidden): ").map_err(AppError::from)?;
     if key.trim().is_empty() {
@@ -1192,16 +1257,17 @@ async fn print_query(
     days: u16,
     as_json: bool,
     activity_search: Option<ActivitySearch>,
+    sports: &[String],
 ) -> Result<(), AppError> {
     let demo = env::var("MYGARMIN_DEMO").as_deref() == Ok("1");
     let query_date = date.clone().unwrap_or_else(current_date);
     let (data, cache_info, units) = if demo {
         let data = if name == "daily_summaries" {
-            let end = NaiveDate::parse_from_str(&query_date, "%Y-%m-%d")
+            let end = Date::strptime("%Y-%m-%d", &query_date)
                 .map_err(|_| AppError::Message("Date must use YYYY-MM-DD.".into()))?;
             mcp::synthetic_daily_summaries(end, days)
         } else {
-            mcp::demo_response(name).ok_or_else(|| {
+            mcp::demo_response_for_date(name, &query_date).ok_or_else(|| {
                 AppError::Message("This query has no synthetic demo fixture.".into())
             })?
         };
@@ -1214,6 +1280,7 @@ async fn print_query(
             id.as_deref(),
             days,
             activity_search.as_ref(),
+            sports,
             config.cache_enabled,
         )
         .await?;
@@ -1312,6 +1379,24 @@ mod tests {
     }
 
     #[test]
+    fn timezone_conversion_preserves_local_date_across_dst_transition() {
+        let before = "2026-11-01T04:30:00Z"
+            .parse::<Timestamp>()
+            .unwrap()
+            .in_tz("America/Chicago")
+            .unwrap();
+        let after = "2026-11-01T07:30:00Z"
+            .parse::<Timestamp>()
+            .unwrap()
+            .in_tz("America/Chicago")
+            .unwrap();
+
+        assert_eq!(before.date().to_string(), "2026-10-31");
+        assert_eq!(after.date().to_string(), "2026-11-01");
+        assert_ne!(before.offset(), after.offset());
+    }
+
+    #[test]
     fn athlete_profile_accepts_only_known_focuses_and_bounded_goals() {
         assert!(matches!(
             TrainingFocus::parse("running_performance").unwrap(),
@@ -1402,6 +1487,15 @@ mod tests {
         ));
         assert_eq!(MetricName::Steps.max_days(), 28);
         assert_eq!(MetricName::Vo2Max.max_days(), 90);
+
+        let parsed = Cli::try_parse_from([
+            "mygarmin", "metric", "vo2-max", "--sport", "running", "--sport", "CYCLING",
+        ])
+        .unwrap();
+        assert!(matches!(
+            parsed.command,
+            CommandKind::Metric { sports, .. } if sports == ["running", "CYCLING"]
+        ));
     }
 
     #[test]

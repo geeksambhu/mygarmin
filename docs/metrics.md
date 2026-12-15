@@ -2,6 +2,8 @@
 
 Coverage describes this code, not what any account or device records. The Garmin Swagger documents operations, but fields may be missing when the device did not record or sync them.
 
+For a sport-filtered VO2 max history query, run `mygarmin metric vo2-max --sport RUNNING --days 28 --json`. Repeat `--sport` for additional Garmin sport identifiers. The MCP `get_health_metrics` tool accepts the equivalent `sports` array only when `metric` is `vo2_max`. Demo mode does not simulate this server-side filter.
+
 | Category / operation | Official API evidence | MyGarmin status |
 |---|---|---|
 | Single-date user summary | `GET /usersummary-service/usersummary/daily` | Implemented as the allowlisted `user_summary` metric. Its DTO is preserved separately from the V2 summary response. |
@@ -21,7 +23,7 @@ Coverage describes this code, not what any account or device records. The Garmin
 | Weight measurements | `GET /weight-service/weight/range/{startDate}/{endDate}` | Implemented with `includeAll=true` to request all recorded entries in the bounded date range; returned fields depend on account/device. |
 | Individual weight entries | `GET /weight-service/weight/all/{startDate}/{endDate}` | Implemented as `weight_entries` for up to 90 local calendar days; Garmin documents up to 364 days. This returns the documented entry list without the range summary envelope. |
 | Fitness age | `GET /fitnessage-service/fitnessage/v2/{calendarDate}` | Implemented with `fullHistoryScan=false`, limiting the scan to Garmin's recent-history behavior. |
-| VO2 max history | `GET /metrics-service/metrics/maxmet/daily/{startDate}/{endDate}` | Implemented for up to 90 calendar days per request (local safety cap). |
+| VO2 max history | `GET /metrics-service/metrics/maxmet/daily/{startDate}/{endDate}` | Implemented for up to 90 calendar days per request (local safety cap). Optional repeated `sport` query parameters are supported; identifiers are bounded/validated, but Garmin's published schema does not define a closed enum. |
 | SpO2 acclimation summary | `GET /wellness-service/wellness/daily/spo2acclimation/{calendarDate}` | Implemented for one date; availability depends on device/account. |
 | Sleep summaries | `GET /sleep-service/sleep/dailySleepSummariesByDate` | Implemented for a date range, locally capped at 90 days. |
 | Wellness activity summaries | `GET /wellnessactivity-service/activity/summary/range/{startDate}/{endDate}` | Implemented for a date range, locally capped at 90 days. |

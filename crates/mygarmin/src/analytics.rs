@@ -1,4 +1,4 @@
-use chrono::{Duration, NaiveDate};
+use jiff::{ToSpan, civil::Date};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -59,13 +59,11 @@ impl DailyMetric {
     }
 }
 
-pub(crate) fn summarize(
-    response: &Value,
-    metric: DailyMetric,
-    start: NaiveDate,
-    end: NaiveDate,
-) -> Value {
-    let expected_days = end.signed_duration_since(start).num_days() + 1;
+pub(crate) fn summarize(response: &Value, metric: DailyMetric, start: Date, end: Date) -> Value {
+    let Ok(span) = start.until(end) else {
+        return json!({"error":"invalid date range"});
+    };
+    let expected_days = i64::from(span.get_days()) + 1;
     if expected_days <= 0 {
         return json!({"error":"invalid date range"});
     }
@@ -76,7 +74,7 @@ pub(crate) fn summarize(
             let Some(date) = row.get("calendarDate").and_then(Value::as_str) else {
                 continue;
             };
-            let Ok(date) = NaiveDate::parse_from_str(date, "%Y-%m-%d") else {
+            let Ok(date) = Date::strptime("%Y-%m-%d", date) else {
                 continue;
             };
             if date < start || date > end {
@@ -95,7 +93,9 @@ pub(crate) fn summarize(
         .collect();
     let values: Vec<f64> = observations.iter().map(|(_, value)| *value).collect();
     let overall_mean = mean(&values);
-    let midpoint = start + Duration::days(expected_days / 2);
+    let Ok(midpoint) = start.checked_add((expected_days / 2).days()) else {
+        return json!({"error":"invalid date range"});
+    };
     let first_half: Vec<f64> = observations
         .iter()
         .filter(|(date, _)| *date < midpoint)
@@ -117,7 +117,7 @@ pub(crate) fn summarize(
         .map(|(first, second)| (second - first) / first * 100.0);
     let missing_dates: Vec<String> = (0..expected_days)
         .filter_map(|offset| {
-            let date = start + Duration::days(offset);
+            let date = start.checked_add(offset.days()).ok()?;
             (!measurements.contains_key(&date)).then(|| date.to_string())
         })
         .collect();
@@ -216,10 +216,10 @@ pub(crate) fn compare_summaries(current: &Value, previous: &Value) -> Value {
     })
 }
 
-pub(crate) fn weekly_report(response: &Value, current_end: NaiveDate) -> Option<Value> {
-    let current_start = current_end.checked_sub_signed(Duration::days(6))?;
-    let previous_end = current_start.pred_opt()?;
-    let previous_start = previous_end.checked_sub_signed(Duration::days(6))?;
+pub(crate) fn weekly_report(response: &Value, current_end: Date) -> Option<Value> {
+    let current_start = current_end.checked_sub(6.days()).ok()?;
+    let previous_end = current_start.checked_sub(1.days()).ok()?;
+    let previous_start = previous_end.checked_sub(6.days()).ok()?;
     let metrics = [
         DailyMetric::Steps,
         DailyMetric::MovementDistance,
@@ -273,8 +273,8 @@ mod tests {
         let result = summarize(
             &response,
             DailyMetric::Steps,
-            NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
-            NaiveDate::from_ymd_opt(2026, 1, 4).unwrap(),
+            Date::new(2026, 1, 1).unwrap(),
+            Date::new(2026, 1, 4).unwrap(),
         );
         assert_eq!(result["sample_count"], 3);
         assert_eq!(result["expected_days"], 4);
@@ -289,8 +289,8 @@ mod tests {
         let result = summarize(
             &json!({"data":[]}),
             DailyMetric::RestingHeartRate,
-            NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
-            NaiveDate::from_ymd_opt(2026, 1, 2).unwrap(),
+            Date::new(2026, 1, 1).unwrap(),
+            Date::new(2026, 1, 2).unwrap(),
         );
         assert_eq!(result["sample_count"], 0);
         assert!(result["mean"].is_null());
@@ -305,8 +305,8 @@ mod tests {
                 {"calendarDate":"2026-01-03","movement":{"steps":{"value":3000}}}
             ]}),
             DailyMetric::Steps,
-            NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
-            NaiveDate::from_ymd_opt(2026, 1, 3).unwrap(),
+            Date::new(2026, 1, 1).unwrap(),
+            Date::new(2026, 1, 3).unwrap(),
         );
         let previous = summarize(
             &json!({"data":[
@@ -314,8 +314,8 @@ mod tests {
                 {"calendarDate":"2025-12-31","movement":{"steps":{"value":0}}}
             ]}),
             DailyMetric::Steps,
-            NaiveDate::from_ymd_opt(2025, 12, 30).unwrap(),
-            NaiveDate::from_ymd_opt(2025, 12, 31).unwrap(),
+            Date::new(2025, 12, 30).unwrap(),
+            Date::new(2025, 12, 31).unwrap(),
         );
 
         let result = compare_summaries(&current, &previous);
@@ -331,8 +331,7 @@ mod tests {
             {"calendarDate":"2026-01-05","movement":{"steps":{"value":1000}}},
             {"calendarDate":"2026-01-12","movement":{"steps":{"value":2000}}}
         ]});
-        let result =
-            weekly_report(&response, NaiveDate::from_ymd_opt(2026, 1, 18).unwrap()).unwrap();
+        let result = weekly_report(&response, Date::new(2026, 1, 18).unwrap()).unwrap();
         assert_eq!(result["current_period"]["start_date"], "2026-01-12");
         assert_eq!(result["previous_period"]["end_date"], "2026-01-11");
         assert_eq!(result["metrics"]["steps"]["current"]["sample_count"], 1);
@@ -350,6 +349,6 @@ mod tests {
             result["metrics"]["resting_heart_rate_bpm"]["change"]["current_minus_previous"]
                 .is_null()
         );
-        assert!(weekly_report(&response, NaiveDate::MIN).is_none());
+        assert!(weekly_report(&response, Date::MIN).is_none());
     }
 }

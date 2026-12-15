@@ -1,37 +1,14 @@
 #!/usr/bin/env python3
-"""Exercise loopback Streamable HTTP authorization and MCP requests."""
+"""Check HTTP startup, OAuth resource metadata, and unauthenticated denial."""
 
 import json
 import os
-import pathlib
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.error
 import urllib.request
-
-
-TOKEN = "synthetic-origin-token-for-http-smoke"
-
-
-def post(base: str, headers: dict[str, str], message: dict) -> tuple[object, list[dict]]:
-    request = urllib.request.Request(
-        base + "/mcp",
-        data=json.dumps(message).encode(),
-        headers=headers,
-        method="POST",
-    )
-    response = urllib.request.urlopen(request, timeout=4)
-    events = []
-    for line in response.read().decode().splitlines():
-        if line.startswith("data: ") and line[6:]:
-            try:
-                events.append(json.loads(line[6:]))
-            except json.JSONDecodeError:
-                continue
-    return response.headers, events
 
 
 def main() -> int:
@@ -39,118 +16,81 @@ def main() -> int:
         print("usage: smoke_http.py PATH_TO_MYGARMIN", file=sys.stderr)
         return 2
 
-    with tempfile.TemporaryDirectory(prefix="mygarmin-http-smoke-") as directory:
-        token_file = pathlib.Path(directory) / "origin-token"
-        descriptor = os.open(token_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(descriptor, "w") as output:
-            output.write(TOKEN)
-
-        sock = socket.socket()
+    with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-        sock.close()
+    base = f"http://127.0.0.1:{port}"
+    environment = os.environ | {
+        "MYGARMIN_DEMO": "1",
+        "MYGARMIN_PUBLIC_URL": "https://mygarmin.example.com",
+        "MYGARMIN_ACCESS_TEAM_DOMAIN": "https://example.cloudflareaccess.com",
+        "MYGARMIN_ACCESS_AUD": "synthetic-audience",
+        "MYGARMIN_ACCESS_OWNER_SUBJECT": "synthetic-owner",
+    }
+    process = subprocess.Popen(
+        [sys.argv[1], "serve", "--http", "--bind", f"127.0.0.1:{port}"],
+        env=environment,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        for _ in range(50):
+            if process.poll() is not None:
+                print("HTTP MCP server exited during startup", file=sys.stderr)
+                return 1
+            try:
+                urllib.request.urlopen(base + "/healthz", timeout=0.5).close()
+                break
+            except Exception:
+                time.sleep(0.1)
+        else:
+            print("HTTP MCP server did not become ready", file=sys.stderr)
+            return 1
 
-        environment = os.environ | {
-            "MYGARMIN_DEMO": "1",
-            "MYGARMIN_HTTP_BEARER_TOKEN_FILE": str(token_file),
-            "MYGARMIN_ALLOW_NON_LOOPBACK_BIND": "1",
-            "MYGARMIN_ALLOWED_HOSTS": f"127.0.0.1:{port}",
-        }
-        process = subprocess.Popen(
-            [sys.argv[1], "serve", "--http", "--bind", f"0.0.0.0:{port}"],
-            env=environment,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
+        with urllib.request.urlopen(base + "/.well-known/oauth-protected-resource", timeout=2) as response:
+            metadata = json.load(response)
+        if metadata.get("resource") != "https://mygarmin.example.com":
+            print("OAuth protected-resource metadata has an unexpected resource", file=sys.stderr)
+            return 1
+        if metadata.get("authorization_servers") != ["https://mygarmin.example.com"]:
+            print("OAuth metadata does not identify the configured authorization server", file=sys.stderr)
+            return 1
+
+        request = urllib.request.Request(
+            base + "/mcp",
+            data=b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}',
+            headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"},
+            method="POST",
         )
-        base = f"http://127.0.0.1:{port}"
         try:
-            for _ in range(50):
-                if process.poll() is not None:
-                    print("HTTP MCP server exited during startup", file=sys.stderr)
-                    return 1
-                try:
-                    urllib.request.urlopen(base + "/healthz", timeout=0.5).close()
-                    break
-                except Exception:
-                    time.sleep(0.1)
-            else:
-                print("HTTP MCP server did not become ready", file=sys.stderr)
+            urllib.request.urlopen(request, timeout=2)
+            print("unauthenticated MCP request unexpectedly succeeded", file=sys.stderr)
+            return 1
+        except urllib.error.HTTPError as error:
+            challenge = error.headers.get("WWW-Authenticate", "")
+            if error.code != 401 or "oauth-protected-resource" not in challenge:
+                print("unauthenticated MCP request did not receive the OAuth challenge", file=sys.stderr)
                 return 1
 
-            initialize = {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": "2025-11-25",
-                    "capabilities": {},
-                    "clientInfo": {"name": "mygarmin-http-smoke", "version": "0.1"},
-                },
-            }
-            unauthenticated = urllib.request.Request(
-                base + "/mcp",
-                data=json.dumps(initialize).encode(),
-                headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"},
-                method="POST",
-            )
-            try:
-                urllib.request.urlopen(unauthenticated, timeout=3)
-                print("unauthenticated MCP request unexpectedly succeeded", file=sys.stderr)
+        request.add_header("Cf-Access-Jwt-Assertion", "malformed.synthetic.assertion")
+        try:
+            urllib.request.urlopen(request, timeout=2)
+            print("malformed Cloudflare assertion unexpectedly succeeded", file=sys.stderr)
+            return 1
+        except urllib.error.HTTPError as error:
+            if error.code != 401:
+                print("malformed Cloudflare assertion was not rejected", file=sys.stderr)
                 return 1
-            except urllib.error.HTTPError as error:
-                if error.code != 401 or error.headers.get("WWW-Authenticate") != "Bearer":
-                    print("unauthenticated MCP request did not receive the expected bearer challenge", file=sys.stderr)
-                    return 1
-
-            headers = {
-                "Content-Type": "application/json",
-                "Accept": "application/json, text/event-stream",
-                "Authorization": "Bearer " + TOKEN,
-            }
-            session_headers, initialized = post(base, headers, initialize)
-            if not initialized or initialized[0].get("id") != 1:
-                print("authenticated MCP initialize failed", file=sys.stderr)
-                return 1
-            session_id = session_headers.get("Mcp-Session-Id")
-            if not session_id:
-                print("MCP initialize response omitted its session ID", file=sys.stderr)
-                return 1
-
-            headers.update({"Mcp-Session-Id": session_id, "MCP-Protocol-Version": "2025-11-25"})
-            _, listed = post(base, headers, {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
-            tools = listed[0].get("result", {}).get("tools", []) if listed else []
-            if not any(tool.get("name") == "get_health_metrics" for tool in tools):
-                print("get_health_metrics missing from HTTP tools/list", file=sys.stderr)
-                return 1
-
-            _, called = post(
-                base,
-                headers,
-                {
-                    "jsonrpc": "2.0",
-                    "id": 3,
-                    "method": "tools/call",
-                    "params": {
-                        "name": "get_health_metrics",
-                        "arguments": {"metric": "user_summary", "date": "2026-12-15"},
-                    },
-                },
-            )
-            result = called[0].get("result", {}) if called else {}
-            if result.get("structuredContent", {}).get("demo") is not True:
-                print("HTTP metric call did not return labelled synthetic data", file=sys.stderr)
-                return 1
-
-            print("HTTP bearer boundary, Streamable HTTP MCP, and synthetic metric call passed")
-            return 0
-        finally:
-            process.terminate()
-            try:
-                process.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=3)
+        print("HTTP OAuth metadata and unauthenticated denial passed")
+        return 0
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
 
 
 if __name__ == "__main__":

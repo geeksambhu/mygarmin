@@ -4,7 +4,7 @@
 
 Privacy-first Garmin Connect Personal API client, MCP stdio server, CLI, and Agent Skill. MIT licensed. Independent project; not affiliated with or endorsed by Garmin.
 
-> Early preview: this build supports local stdio MCP, an optional host-loopback Streamable HTTP endpoint, and a limited documented Garmin read surface. Docker Compose also publishes the endpoint only on host loopback. It does not implement its own end-user OAuth. A remote deployment must use the documented Cloudflare MCP Portal owner policy plus a separate origin credential, and has not yet been verified against a live ChatGPT account.
+> Early preview: Garmin access covers a limited documented read surface. Local stdio is available without remote OAuth. Streamable HTTP requires Cloudflare Access Managed OAuth and a signed, owner-restricted Access assertion at the origin. ChatGPT and Cloudflare account setup still require private operator verification.
 
 ## What works today
 
@@ -15,13 +15,14 @@ Privacy-first Garmin Connect Personal API client, MCP stdio server, CLI, and Age
 - Official `rmcp` MCP stdio transport with typed tool schemas for those operations plus connection status and capability discovery.
 - Synthetic demo output with explicit demo markers.
 - Optional encrypted local cache with expiry and purge controls; no telemetry.
+- Cloudflare Access Managed OAuth for remote MCP, with RS256 signature, issuer, audience, expiry, not-before, token type, and stable owner-subject verification.
 
 ## Quick start
 
 Install Rust 2024 toolchain, then:
 
 ```sh
-cargo install --git https://github.com/geeksambhu/mygarmin --tag v0.1.0-alpha.10 --locked mygarmin
+cargo install --git https://github.com/geeksambhu/mygarmin --tag v0.1.0-alpha.11 --locked mygarmin
 mygarmin init
 mygarmin doctor
 mygarmin today --json
@@ -42,7 +43,7 @@ MYGARMIN_DEMO=1 mygarmin trends steps --days 7 --json
 
 ## MCP clients
 
-Run `mygarmin serve --stdio` from an MCP-compatible client. See [Codex](docs/codex.md) and [Claude](docs/claude.md). For a secured self-hosted remote setup, `mygarmin serve --http` binds to loopback and requires an origin secret; see the [Cloudflare design and current verification status](docs/cloudflare-tunnel.md). Do not expose the origin listener directly.
+Run `mygarmin serve --stdio` from an MCP-compatible client. See [Codex](docs/codex.md) and [Claude](docs/claude.md). Remote HTTP requires Cloudflare Access Managed OAuth and origin-side signed assertion checks; see the [Cloudflare design and verification status](docs/cloudflare-tunnel.md). ChatGPT custom MCP connections require an eligible workspace and ChatGPT web; see [setup and eligibility details](docs/chatgpt.md). Do not expose the origin listener directly.
 
 Tools: `get_connection_status`, `get_capabilities`, `get_athlete_profile`, `get_daily_summary`, `get_daily_summaries`, `get_weekly_report`, `get_trends`, `compare_periods`, `get_sleep`, `get_activities`, `get_activity`, `get_activity_workouts`, `get_activity_types`, `get_health_metrics`, and the explicit `get_menstrual_health` tool for cycle queries. `get_weekly_report`, `get_trends`, and `compare_periods` calculate descriptive summaries for seven documented daily fields, report coverage and missing observations, and never impute missing values; see [analytics formulas](docs/analytics.md).
 
@@ -61,8 +62,8 @@ The skill does not install the Rust executable or connect an MCP server. See [sk
 ```mermaid
 flowchart LR
   A[Claude, Codex, local MCP clients] -->|local stdio MCP| B[mygarmin]
-  C[ChatGPT] -->|managed OAuth and owner policy| F[Cloudflare MCP Portal]
-  F -->|origin bearer via Tunnel| B
+  C[ChatGPT] -->|OAuth 2.0 / PKCE| F[Cloudflare Access Managed OAuth]
+  F -->|Access assertion via Tunnel| B
   D[CLI] --> B
   B -->|Personal API key exchange, read-only requests| E[Garmin Connect Personal API]
   G[Agent Skill] -. setup and query guidance .-> A
@@ -79,8 +80,8 @@ Measurement values remain in Garmin's units; the selected display-unit preferenc
 ## Security and limitations
 
 - Local read-only design, default stdio transport, no telemetry, optional encrypted cache with explicit purge controls.
-- On macOS and Windows, `mygarmin auth login` stores the key in the OS credential store. On headless Linux, provide a `MYGARMIN_API_KEY_FILE` file readable only by the service account (mode `0600`).
-- Remote HTTP has a separate origin bearer check. It is intended to sit behind Cloudflare MCP Portal Managed OAuth and an owner-only Access policy; do not expose the MyGarmin origin directly. This external authorization topology remains unverified live.
+- On macOS and Windows, `mygarmin auth login` stores the key in the OS credential store. Linux uses a protected `MYGARMIN_API_KEY_FILE` (mode `0600`) for desktop and headless installs.
+- Remote HTTP verifies Cloudflare Access assertions and the configured owner subject. Cloudflare Tunnel, owner policy, and ChatGPT OAuth still require private live configuration.
 - The Garmin Personal API is for an individual's own data, not a hosted multi-user commercial service. This server is not Garmin-certified.
 - GPS, route and location fields are recursively stripped from ordinary activity responses. The CLI's original ZIP export is a separate explicit opt-in (`--include-location`) and may contain precise routes; it writes a new private file and never sends it to an assistant.
 

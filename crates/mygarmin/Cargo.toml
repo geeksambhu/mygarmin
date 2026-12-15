@@ -16,24 +16,25 @@ path = "src/main.rs"
 garmin-client = { path = "../garmin-client" }
 mygarmin-storage = { path = "../mygarmin-storage" }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
-chrono.workspace = true
+jiff.workspace = true
+jsonwebtoken = { version = "=12.0.0", default-features = false, features = ["rust_crypto"] }
 clap.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 thiserror.workspace = true
 rmcp = { version = "=3.14.0", default-features = false, features = ["server", "macros", "transport-io", "transport-streamable-http-server", "base64"] }
-chrono-tz = "0.10.4"
 secrecy = "0.10.3"
-keyring = { version = "4.2.0", default-features = false, features = ["v1"] }
 rpassword = "7.5.5"
 schemars = "1.2.3"
-subtle = "=2.6.1"
 tokio-util = { version = "=0.7.20", features = ["rt"] }
 zeroize = "=1.9.2"
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+keyring = { version = "4.2.0", default-features = false, features = ["v1"] }
 
 [lints.rust]
 unsafe_code = "forbid"
 
 [dev-dependencies]
-reqwest.workspace = true

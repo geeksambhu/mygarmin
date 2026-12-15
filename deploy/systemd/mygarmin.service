@@ -2,19 +2,22 @@
 Description=MyGarmin private Garmin MCP server
 Wants=network-online.target
 After=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=simple
 User=mygarmin
 Group=mygarmin
-Environment=HOME=/var/lib/mygarmin
-Environment=MYGARMIN_CONFIG=/var/lib/mygarmin/config.json
-Environment=MYGARMIN_API_KEY_FILE=/etc/mygarmin/secrets/garmin-personal-api.key
-Environment=MYGARMIN_HTTP_BEARER_TOKEN_FILE=/etc/mygarmin/secrets/http-origin-token
-EnvironmentFile=/etc/mygarmin/mygarmin.env
-ExecStart=/usr/local/bin/mygarmin serve --http --bind 127.0.0.1:18787
+Environment=HOME=/opt/mygarmin/data/home
+Environment=MYGARMIN_CONFIG=/opt/mygarmin/config/config.json
+Environment=MYGARMIN_API_KEY_FILE=/opt/mygarmin/secrets/garmin-personal-api.key
+Environment=MYGARMIN_CACHE_FILE=/opt/mygarmin/data/cache.sqlite
+EnvironmentFile=/opt/mygarmin/mygarmin.env
+ExecStart=/opt/mygarmin/current/mygarmin serve --http --bind 127.0.0.1:18788
 Restart=on-failure
 RestartSec=5s
+TimeoutStopSec=15s
 UMask=0077
 NoNewPrivileges=true
 CapabilityBoundingSet=
@@ -25,12 +28,16 @@ ProtectSystem=strict
 ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
+ProtectKernelLogs=true
 ProtectControlGroups=true
+ProtectProc=invisible
+ProcSubset=pid
 RestrictSUIDSGID=true
 LockPersonality=true
 MemoryDenyWriteExecute=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-ReadWritePaths=/var/lib/mygarmin
+ReadOnlyPaths=/opt/mygarmin/current /opt/mygarmin/releases /opt/mygarmin/config /opt/mygarmin/secrets
+ReadWritePaths=/opt/mygarmin/data
 MemoryMax=256M
 TasksMax=64
 LimitNOFILE=4096

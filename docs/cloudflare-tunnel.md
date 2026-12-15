@@ -1,34 +1,34 @@
-# Cloudflare deployment
+# Cloudflare Tunnel and owner OAuth
 
-MyGarmin exposes Streamable HTTP on a loopback address and requires a separate origin bearer secret. It does **not** issue or validate end-user OAuth tokens. A Cloudflare MCP Portal is the intended ChatGPT entry point: it provides the OAuth login for MCP clients, and forwards a static bearer credential to the MyGarmin origin. These are separate trust relationships. The Garmin Personal API key stays on the Pi.
+Remote HTTP access uses Cloudflare Tunnel and Cloudflare Access Managed OAuth. MyGarmin validates the signed `Cf-Access-Jwt-Assertion` at the origin, including RS256 signature, issuer, audience, expiry, not-before time, application token type, and the configured stable owner subject. It rejects requests from any other Access identity. The Garmin API key remains local to MyGarmin.
 
-The portal URL is the endpoint a ChatGPT client connects to. The tunnel hostname is only the private origin route used by Cloudflare to reach the Pi. Keep the origin hostname out of public project files and restrict it to the portal path where the Cloudflare controls allow. A public URL by itself is never authentication.
+The user's ChatGPT OAuth token is opaque and handled by Cloudflare Access. Cloudflare resolves it and sends its signed assertion to the origin. MyGarmin never accepts an unsigned identity header, static origin password, or Garmin credential as remote authorization.
 
 ## Requirements
 
-- A Cloudflare account with an active domain zone and access to Zero Trust MCP Portals, Access policies, and Tunnel configuration.
-- A 64-bit Raspberry Pi OS or Debian host with `cloudflared` installed and a dedicated tunnel credential.
-- A configured MyGarmin service bound to `127.0.0.1:18787` with a random origin secret stored in a mode-0600 file readable only by the service account.
-- A separate MCP Portal hostname. Do not point the portal hostname at the Pi tunnel; the portal hostname is managed by Cloudflare's MCP Portal product.
+- A Cloudflare account, active domain zone, Zero Trust Access application, and an existing Tunnel connector on the Raspberry Pi.
+- The MyGarmin service installed at `/opt/mygarmin` and bound to `127.0.0.1:18788`.
+- One Access policy restricted to the owner's verified identity.
+- ChatGPT web access and a plan/workspace that permits adding a custom MCP server. See [ChatGPT setup](chatgpt.md).
 
-## Setup outline
+## Configure Cloudflare
 
-1. Create a dedicated named Cloudflare Tunnel for MyGarmin. Do not change or reuse another service's tunnel configuration.
-2. Route a dedicated origin hostname through that tunnel to `http://127.0.0.1:18787`. The origin listener itself remains loopback-only. Keep the hostname private in local deployment configuration.
-3. In Cloudflare Zero Trust, create an MCP Portal on the intended public assistant hostname. Add an Access policy that allows only the owner's verified identity. Enable Managed OAuth for non-browser MCP clients (it is enabled by default on new portals, but verify the setting).
-4. Add the MyGarmin origin as an upstream remote HTTP MCP server at `/mcp`. Configure upstream authentication as `Bearer` with the exact random origin credential that matches the Pi's protected secret file. Leave per-user upstream OAuth disabled because MyGarmin has no upstream OAuth provider; the Portal is the owner-authentication boundary.
-5. Keep `Require user auth` enabled only for servers that actually implement their own OAuth. For MyGarmin, use the Portal's Access user policy and origin bearer together; do not make the origin unauthenticated.
-6. Add the exact origin host to `MYGARMIN_ALLOWED_HOSTS`. Add an origin value to `MYGARMIN_ALLOWED_ORIGINS` only if the MCP Portal sends an `Origin` header and its documented value is known. The application rejects origins by default and never accepts wildcard host/origin entries.
-7. Validate that unauthenticated direct origin requests fail, an authenticated MCP initialize and `tools/list` succeed, and the Portal refuses identities outside the owner's Access policy. Then connect ChatGPT to the Portal `/mcp` endpoint and test the OAuth flow from the actual account and client surface.
+1. In Zero Trust, open Networks → Tunnels. Add a public hostname route to the existing Tunnel, targeting `http://127.0.0.1:18788`. Preserve other routes and DNS records.
+2. Create a Cloudflare Access MCP server application for that hostname. Add an `Allow` policy for only the owner's verified identity. Remove broad `Everyone` or unrestricted policies.
+3. Enable Managed OAuth on the MCP server application. Limit dynamically registered client redirect URIs to the exact current ChatGPT callback URI shown by ChatGPT's custom MCP server setup. Do not use a wildcard.
+4. Use the short access-token lifetime and a reasonable grant duration. Cloudflare re-evaluates Access policy when a client refreshes its token.
+5. Copy the Access team domain, application AUD tag, and the owner's stable Access subject into the private service environment file at `/opt/mygarmin/mygarmin.env`. These are private deployment values. MyGarmin builds the signing-key URL from the validated team domain and never follows redirects.
+6. Configure `MYGARMIN_PUBLIC_URL` as the canonical HTTPS origin with no path or trailing slash. Keep that origin's protected-resource metadata reachable so ChatGPT can discover authorization.
+7. Verify that the Access MCP application protects `/mcp`, accepts its own OAuth discovery endpoints, and that direct origin requests cannot bypass Access. A Tunnel alone does not validate Access tokens.
 
-Cloudflare MCP Portals support 2025 Streamable HTTP clients as well as the newer stateless protocol. Managed OAuth is the Portal flow for non-browser MCP clients; Cloudflare documents an authorization-code flow and token renewal. The Portal's OAuth authenticates the assistant user to Cloudflare; its configured upstream bearer credential authenticates Cloudflare to this single-user MyGarmin instance. This is a personal deployment design, not a multi-user Garmin service.
+The public resource metadata endpoint is `/.well-known/oauth-protected-resource`. Cloudflare Managed OAuth publishes authorization-server metadata for the protected MCP server application. MyGarmin returns a `401` challenge pointing to its resource metadata whenever the assertion is absent or invalid. MCP data requests always require the configured owner subject.
 
-The loopback-only MyGarmin listener is compatible with a public-hostname Tunnel ingress that forwards to `http://127.0.0.1:18787`; `/mcp` remains protected by the required origin bearer. Do not choose the Portal's private-hostname/Gateway route for this listener as-is: that route connects to a private address and cannot reach a loopback-only bind. Supporting a private Gateway route would require a separately reviewed listener or local proxy design. Cloudflare documents private MCP upstreams through Tunnel and Gateway, but this installation has not been configured or live-tested with that feature.
+## Start and verify
 
-Do not enable Managed OAuth on a standalone Access application in front of the MyGarmin origin. Cloudflare's direct Access integration expects the origin MCP server to validate the `Cf-Access-Jwt-Assertion` header; MyGarmin instead validates its dedicated upstream bearer token. Enable Managed OAuth on the MCP Portal and configure the bearer on its upstream MyGarmin server entry. This keeps the two authentication layers compatible.
+After the Garmin key and private environment are configured, enable the service with `sudo systemctl enable --now mygarmin`. The service listens only on loopback. The existing `cloudflared` connector reaches it through the configured local route; no router port forwarding is needed. Verify `/healthz`, protected-resource metadata, OAuth discovery, and a complete ChatGPT OAuth connection before treating remote access as live.
 
-This guide describes the deployment pattern; it does not assert that any particular Cloudflare account, Tunnel, MCP Portal, or ChatGPT connection is configured or live-tested. Keep each deployment's origin route and owner-only Portal policy private, and verify them before exposing the endpoint.
+Cloudflare Access assertion keys rotate. MyGarmin fetches the fixed `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs` endpoint over verified TLS, caches the bounded key set for one hour, and refreshes when the `kid` is unknown. Verification fails closed when keys are unavailable. `MYGARMIN_ACCESS_OWNER_SUBJECT` uses the stable `sub` claim; Cloudflare documents it as the identity's unique subject for that account. If that identity is removed and re-added, update the private setting.
 
-Do not place a browser-login page or Access redirect in front of the upstream MCP route. Use the MCP Portal's OAuth flow for clients and Access identity policy at the Portal. Do not forward Garmin credentials through Cloudflare or put them in tunnel arguments, DNS, or Portal URLs.
+This is a single-owner personal deployment pattern. It has not been verified with a live Cloudflare dashboard or ChatGPT account until an operator completes the setup and tests the actual OAuth flow.
 
-References, reviewed 2026-12-15: [Cloudflare MCP Server Portals](https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/mcp-portal/), [Cloudflare Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/), [Cloudflare private MCP upstreams](https://developers.cloudflare.com/changelog/post/2026-09-22-private-mcp-servers/), [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/), [OpenAI MCP authentication](https://developers.openai.com/plugins/build/auth).
+References reviewed 2026-12-15: [Cloudflare Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/), [Cloudflare Access JWT validation](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/), [Cloudflare Access application token](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/), [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/), [OpenAI MCP authentication](https://developers.openai.com/plugins/build/auth).

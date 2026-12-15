@@ -30,7 +30,7 @@ If `mygarmin` is not on `PATH`, replace it with the executable's absolute path. 
 
 ## Remote MCP
 
-MyGarmin implements Streamable HTTP, but its listener binds to loopback by default, authenticates with a separate origin bearer, and does not implement end-user OAuth. Do not put that bearer in a Claude command, project file, or chat. A remote setup needs a public HTTPS endpoint and a gateway that enforces owner sign-in and supplies the origin bearer upstream; the documented Cloudflare MCP Portal design has not been live-tested.
+MyGarmin implements Streamable HTTP, but its listener binds to loopback by default. Remote access requires Cloudflare Access Managed OAuth, an owner-only policy, and signed assertion validation in MyGarmin. The Cloudflare Tunnel deployment has not been live-tested.
 
 Claude custom remote connectors are available on Free, Pro, Max, Ultra, Team, and Enterprise plans. Free accounts are limited to one custom connector. Team and Enterprise organizations require an Owner or Primary Owner to add the connector. Anthropic's cloud connects to the remote endpoint, which must be reachable over HTTPS on port 443. Once a compatible owner-authenticated endpoint is ready, Claude Code can add it with `claude mcp add --transport http mygarmin <remote-HTTPS-MCP-URL>`; Claude Desktop users add it through the account's custom connectors flow. Confirm the current plan and workspace controls in Claude before relying on a remote connector.
 

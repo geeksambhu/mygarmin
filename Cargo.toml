@@ -3,7 +3,7 @@ members = ["crates/garmin-client", "crates/mygarmin", "crates/mygarmin-storage"]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.0-alpha.10"
+version = "0.1.0-alpha.11"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
@@ -11,7 +11,7 @@ authors = ["MyGarmin contributors"]
 repository = "https://github.com/geeksambhu/mygarmin"
 
 [workspace.dependencies]
-chrono = "0.4.46"
+jiff = "=1.1.1"
 clap = { version = "4.6.10", features = ["derive"] }
 reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls"] }
 serde = { version = "1.0.229", features = ["derive"] }
