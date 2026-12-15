@@ -1244,4 +1244,20 @@ mod tests {
             "2026-12-01..2026-12-07"
         );
     }
+
+    #[test]
+    fn weekly_report_demo_matches_published_synthetic_example() {
+        let end = NaiveDate::from_ymd_opt(2026, 6, 17).unwrap();
+        let records = synthetic_daily_summaries(end, 14);
+        let report = weekly_report(&records, end).unwrap();
+        assert_eq!(report["current_period"]["start_date"], "2026-06-11");
+        assert_eq!(report["previous_period"]["end_date"], "2026-06-10");
+        assert_eq!(report["metrics"]["steps"]["current"]["mean"], 6600.0);
+        assert_eq!(report["metrics"]["steps"]["current"]["sample_count"], 7);
+        assert_eq!(report["metrics"]["steps"]["previous"]["mean"], 8000.0);
+        assert_eq!(
+            report["metrics"]["steps"]["change"]["current_minus_previous"],
+            -1400.0
+        );
+    }
 }
