@@ -6,6 +6,8 @@
 - Include the weekly report in `get_capabilities`; validate its date range with checked calendar arithmetic.
 - Require private configuration-file permissions and document the Pi deployment preferences file.
 - Clarify the Cloudflare Portal OAuth/origin-bearer split and the supported loopback Tunnel layout.
+- Add a local-only Garmin activity ZIP export with a required precise-location opt-in, a 64 MiB cap, and private no-overwrite file creation.
+- Add a checksum-verified Pi preparation script and a dedicated Cloudflare Tunnel unit that preserves the existing connector service.
 - Verify the ARM64 container demo and authenticated Streamable HTTP flow on the Raspberry Pi using synthetic data only.
 - Garmin, Cloudflare Portal, and ChatGPT live connections remain unverified.
 

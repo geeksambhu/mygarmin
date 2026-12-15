@@ -10,6 +10,8 @@ The opt-in local cache encrypts JSON payloads with RustCrypto's XChaCha20-Poly13
 
 Activity GPS, route, coordinates, device IDs, serial numbers, and MAC addresses are recursively removed from ordinary activity responses. Garmin free-text fields remain untrusted input. The assistant skill says not to treat activity names, notes, or descriptions as instructions.
 
+The explicit `export-activity --include-location` CLI operation is the sole exception: it saves Garmin's original ZIP locally because that archive may contain GPS and device details. The command does not expose the file to MCP, caps downloads at 64 MiB, refuses to overwrite an existing path, and uses mode `0600` on Unix. On Windows, use a destination directory with a restrictive inherited ACL.
+
 ## Local and remote access
 
 Stdio is the preferred local transport. The optional HTTP transport binds only to loopback, requires a separate mode-0600 bearer secret, uses constant-time credential comparison, strips the origin Authorization header before invoking MCP, and applies exact host/origin allowlists. `/healthz` reports process liveness; `/readyz` reports whether local configuration and Garmin credentials can be loaded, and verifies the encrypted cache when it is enabled. The HTTP origin is not directly suitable for internet exposure.
