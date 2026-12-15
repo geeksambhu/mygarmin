@@ -309,6 +309,7 @@ mod tests {
             "get_menstrual_health",
             "get_capabilities",
             "get_daily_summaries",
+            "get_weekly_report",
             "get_trends",
             "compare_periods",
             "get_athlete_profile",

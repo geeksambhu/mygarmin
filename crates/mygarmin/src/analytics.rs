@@ -216,6 +216,40 @@ pub(crate) fn compare_summaries(current: &Value, previous: &Value) -> Value {
     })
 }
 
+pub(crate) fn weekly_report(response: &Value, current_end: NaiveDate) -> Option<Value> {
+    let current_start = current_end.checked_sub_signed(Duration::days(6))?;
+    let previous_end = current_start.pred_opt()?;
+    let previous_start = previous_end.checked_sub_signed(Duration::days(6))?;
+    let metrics = [
+        DailyMetric::Steps,
+        DailyMetric::MovementDistance,
+        DailyMetric::ActiveKilocalories,
+        DailyMetric::RestingHeartRate,
+        DailyMetric::AverageStressLevel,
+        DailyMetric::ModerateIntensityMinutes,
+        DailyMetric::VigorousIntensityMinutes,
+    ];
+    let comparisons = metrics
+        .into_iter()
+        .map(|metric| {
+            let current = summarize(response, metric, current_start, current_end);
+            let previous = summarize(response, metric, previous_start, previous_end);
+            (
+                metric.name().to_owned(),
+                compare_summaries(&current, &previous),
+            )
+        })
+        .collect::<serde_json::Map<_, _>>();
+
+    Some(json!({
+        "current_period": {"start_date": current_start.to_string(), "end_date": current_end.to_string()},
+        "previous_period": {"start_date": previous_start.to_string(), "end_date": previous_end.to_string()},
+        "metrics": comparisons,
+        "classification": "Locally derived comparisons of Garmin-reported daily fields",
+        "formula": "mean of observed values per local calendar day; missing dates are excluded, not imputed",
+    }))
+}
+
 fn mean(values: &[f64]) -> Option<f64> {
     (!values.is_empty()).then(|| {
         values.iter().enumerate().fold(0.0, |mean, (index, value)| {
@@ -289,5 +323,33 @@ mod tests {
         assert!(result["change"]["percent_change"].is_null());
         assert_eq!(result["current"]["sample_count"], 1);
         assert!(result["warnings"].as_array().unwrap().len() >= 2);
+    }
+
+    #[test]
+    fn weekly_report_compares_adjacent_weeks_and_keeps_missing_data_visible() {
+        let response = json!({"data": [
+            {"calendarDate":"2026-01-05","movement":{"steps":{"value":1000}}},
+            {"calendarDate":"2026-01-12","movement":{"steps":{"value":2000}}}
+        ]});
+        let result =
+            weekly_report(&response, NaiveDate::from_ymd_opt(2026, 1, 18).unwrap()).unwrap();
+        assert_eq!(result["current_period"]["start_date"], "2026-01-12");
+        assert_eq!(result["previous_period"]["end_date"], "2026-01-11");
+        assert_eq!(result["metrics"]["steps"]["current"]["sample_count"], 1);
+        assert_eq!(result["metrics"]["steps"]["previous"]["sample_count"], 1);
+        assert_eq!(
+            result["metrics"]["steps"]["change"]["current_minus_previous"],
+            1000.0
+        );
+        assert!(
+            result["metrics"]["steps"]["warnings"]
+                .as_array()
+                .is_some_and(|w| !w.is_empty())
+        );
+        assert!(
+            result["metrics"]["resting_heart_rate_bpm"]["change"]["current_minus_previous"]
+                .is_null()
+        );
+        assert!(weekly_report(&response, NaiveDate::MIN).is_none());
     }
 }

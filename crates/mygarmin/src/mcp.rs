@@ -1,4 +1,4 @@
-use crate::analytics::{DailyMetric, compare_summaries, summarize};
+use crate::analytics::{DailyMetric, compare_summaries, summarize, weekly_report};
 use crate::parse_date;
 use crate::{
     AppError, Garmin, capabilities, current_date, demo_daily, load_api_key, load_config,
@@ -483,6 +483,52 @@ impl MyGarmin {
     ) -> Result<CallToolResult, McpError> {
         let (end_date, days) = daily_summary_range(args)?;
         tool_result(self, "daily_summaries", Some(&end_date), None, days, None).await
+    }
+
+    #[tool(
+        name = "get_weekly_report",
+        description = "Compare the latest seven local-calendar days with the preceding seven days across documented daily steps, distance, calories, resting heart rate, stress, and intensity minutes. Reports observed sample counts and missing-data warnings; no Garmin score is recreated.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn get_weekly_report(
+        &self,
+        Parameters(args): Parameters<DateArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let end_date = parse_date(args.date).map_err(mcp_error)?;
+        let end = NaiveDate::parse_from_str(&end_date, "%Y-%m-%d")
+            .map_err(|_| McpError::invalid_params("date must use YYYY-MM-DD", None))?;
+        end.checked_sub_signed(chrono::Duration::days(13))
+            .ok_or_else(|| McpError::invalid_params("date is outside the supported range", None))?;
+        let demo = env::var("MYGARMIN_DEMO").as_deref() == Ok("1");
+        let (records, cache_info) = if demo {
+            (
+                synthetic_daily_summaries(end, 14),
+                CacheInfo {
+                    enabled: false,
+                    hit: false,
+                    retrieved_at: Utc::now().to_rfc3339(),
+                },
+            )
+        } else {
+            let config = load_config().map_err(mcp_error)?;
+            let cache = self.cache(config.cache_enabled).await.map_err(mcp_error)?;
+            query_data(self, "daily_summaries", &end_date, None, 14, None, cache).await?
+        };
+        let mut response = weekly_report(&records, end)
+            .ok_or_else(|| McpError::invalid_params("date is outside the supported range", None))?;
+        response["source"] = json!(if demo {
+            "synthetic demonstration data"
+        } else {
+            "Garmin Connect Personal API"
+        });
+        response["demo"] = json!(demo);
+        response["retrieved_at_utc"] = json!(cache_info.retrieved_at);
+        annotate_cache(&mut response, cache_info);
+        Ok(CallToolResult::structured(response))
     }
 
     #[tool(
