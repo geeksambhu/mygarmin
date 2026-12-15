@@ -23,3 +23,17 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --all-features --locked
+      - name: Validate Docker Compose with synthetic secrets
+        shell: bash
+        run: |
+          fixture_dir="$(mktemp -d)"
+          install -d -m 0700 "$fixture_dir/secrets"
+          printf '%s\n' 'synthetic-only-not-a-garmin-key' > "$fixture_dir/secrets/garmin-key"
+          printf '%s\n' 'synthetic-only-origin-token' > "$fixture_dir/secrets/origin-token"
+          chmod 0600 "$fixture_dir/secrets/garmin-key" "$fixture_dir/secrets/origin-token"
+          MYGARMIN_UID="$(id -u)" \
+          MYGARMIN_GID="$(id -g)" \
+          MYGARMIN_CONFIG_FILE="$GITHUB_WORKSPACE/config.example.json" \
+          MYGARMIN_API_KEY_FILE="$fixture_dir/secrets/garmin-key" \
+          MYGARMIN_HTTP_BEARER_TOKEN_FILE="$fixture_dir/secrets/origin-token" \
+            docker compose --env-file .env.docker.example config --quiet

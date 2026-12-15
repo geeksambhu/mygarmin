@@ -158,6 +158,16 @@ jobs:
           --provenance=mode=max
           --sbom=true
           .
+      - name: Smoke test published image without secrets or network
+        env:
+          SUFFIX: ${{ matrix.suffix }}
+        run: |
+          image="$IMAGE:$RELEASE_TAG-$SUFFIX"
+          docker pull "$image"
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges "$image" --version
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges "$image" demo
 
   container-manifest:
     if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
