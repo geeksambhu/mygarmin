@@ -42,7 +42,7 @@ MYGARMIN_DEMO=1 mygarmin trends steps --days 7 --json
 
 Run `mygarmin serve --stdio` from an MCP-compatible client. See [Codex](docs/codex.md) and [Claude](docs/claude.md). For a secured self-hosted remote setup, `mygarmin serve --http` binds to loopback and requires an origin secret; see the [Cloudflare design and current verification status](docs/cloudflare-tunnel.md). Do not expose the origin listener directly.
 
-Tools: `get_connection_status`, `get_capabilities`, `get_daily_summary`, `get_daily_summaries`, `get_trends`, `compare_periods`, `get_sleep`, `get_activities`, `get_activity`, `get_activity_workouts`, `get_activity_types`, `get_health_metrics`, and the explicit `get_menstrual_health` tool for cycle queries. `get_trends` and `compare_periods` calculate descriptive summaries for seven documented daily fields, report coverage and missing observations, and never impute missing values; see [analytics formulas](docs/analytics.md).
+Tools: `get_connection_status`, `get_capabilities`, `get_athlete_profile`, `get_daily_summary`, `get_daily_summaries`, `get_trends`, `compare_periods`, `get_sleep`, `get_activities`, `get_activity`, `get_activity_workouts`, `get_activity_types`, `get_health_metrics`, and the explicit `get_menstrual_health` tool for cycle queries. `get_trends` and `compare_periods` calculate descriptive summaries for seven documented daily fields, report coverage and missing observations, and never impute missing values; see [analytics formulas](docs/analytics.md).
 
 ## Agent Skill
 

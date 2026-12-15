@@ -10,6 +10,8 @@ Access tokens are kept in memory, renewed by exchanging the key, and never persi
 
 `MYGARMIN_CACHE_KEY_FILE` and `MYGARMIN_CACHE_FILE` override the key and database locations. Keep the key file separate from backups of the database. Losing it makes cached records unrecoverable; losing the database does not affect Garmin access. Scheduled synchronization and user-configurable retention are not implemented yet.
 
+`mygarmin init` can optionally save an athlete profile with a training focus (`endurance`, `strength`, `hybrid`, `running_performance`, or `recovery`), a weekly running goal in kilometers (0–500), and a weekly training-session goal (1–14). The assistant can read only those allowlisted fields through `get_athlete_profile`; free-text profile instructions are not stored or returned. The config file is created with mode `0600` on Unix.
+
 ## HTTP server (optional)
 
 `mygarmin serve --http` defaults to `127.0.0.1:8787` and refuses non-loopback binds. Set `MYGARMIN_HTTP_BEARER_TOKEN_FILE` to a nonempty mode-`0600` secret file. `MYGARMIN_ALLOWED_HOSTS` is an exact comma-separated list for HTTP Host validation; the default list is localhost only. Requests that include an Origin header are rejected unless its exact value is listed in `MYGARMIN_ALLOWED_ORIGINS`. Wildcards are not accepted. Keep this origin behind a separately authenticated gateway such as the planned Cloudflare MCP Portal setup; see [Cloudflare deployment](cloudflare-tunnel.md).

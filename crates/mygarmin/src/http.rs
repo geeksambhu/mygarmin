@@ -311,6 +311,7 @@ mod tests {
             "get_daily_summaries",
             "get_trends",
             "compare_periods",
+            "get_athlete_profile",
         ] {
             assert!(
                 tools.iter().any(|tool| tool["name"] == expected),

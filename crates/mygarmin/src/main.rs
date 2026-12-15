@@ -40,6 +40,54 @@ struct Config {
     units: String,
     #[serde(default)]
     cache_enabled: bool,
+    #[serde(default)]
+    athlete_profile: Option<AthleteProfile>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum TrainingFocus {
+    Endurance,
+    Strength,
+    Hybrid,
+    RunningPerformance,
+    Recovery,
+}
+
+impl TrainingFocus {
+    fn parse(value: &str) -> Result<Option<Self>, AppError> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "" => Ok(None),
+            "endurance" => Ok(Some(Self::Endurance)),
+            "strength" => Ok(Some(Self::Strength)),
+            "hybrid" => Ok(Some(Self::Hybrid)),
+            "running_performance" => Ok(Some(Self::RunningPerformance)),
+            "recovery" => Ok(Some(Self::Recovery)),
+            _ => Err(AppError::Message(
+                "Training focus must be endurance, strength, hybrid, running_performance, or recovery.".into(),
+            )),
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Endurance => "endurance",
+            Self::Strength => "strength",
+            Self::Hybrid => "hybrid",
+            Self::RunningPerformance => "running_performance",
+            Self::Recovery => "recovery",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct AthleteProfile {
+    #[serde(default)]
+    training_focus: Option<TrainingFocus>,
+    #[serde(default)]
+    weekly_running_goal_km: Option<u16>,
+    #[serde(default)]
+    weekly_training_sessions_goal: Option<u8>,
 }
 
 fn default_timezone() -> String {
@@ -227,6 +275,26 @@ pub(crate) fn load_config() -> Result<Config, AppError> {
             "Configured units must be `metric` or `imperial`.".into(),
         ));
     }
+    if config
+        .athlete_profile
+        .as_ref()
+        .and_then(|profile| profile.weekly_running_goal_km)
+        .is_some_and(|goal| goal > 500)
+    {
+        return Err(AppError::Message(
+            "Weekly running goal must be between 0 and 500 km.".into(),
+        ));
+    }
+    if config
+        .athlete_profile
+        .as_ref()
+        .and_then(|profile| profile.weekly_training_sessions_goal)
+        .is_some_and(|goal| !(1..=14).contains(&goal))
+    {
+        return Err(AppError::Message(
+            "Weekly training-session goal must be between 1 and 14.".into(),
+        ));
+    }
     Ok(config)
 }
 
@@ -408,6 +476,7 @@ pub(crate) fn capabilities() -> Value {
             "daily HRV summaries",
             "single-day HRV chart and readings",
             "Body Battery daily reports",
+            "optional local athlete profile with training focus and weekly goals",
             "daily heart rate",
             "heart-rate zones",
             "weight measurements for bounded date ranges",
@@ -910,6 +979,7 @@ async fn auth_login() -> Result<(), AppError> {
             timezone: default_timezone(),
             units: default_units(),
             cache_enabled: false,
+            athlete_profile: None,
         }
     };
     auth_login_with_config(config).await
@@ -933,6 +1003,28 @@ fn prompt_preferences() -> Result<Config, AppError> {
             "Units must be `metric` or `imperial`.".into(),
         ));
     }
+    let training_focus = TrainingFocus::parse(&prompt_setting(
+        "Optional training focus (endurance, strength, hybrid, running_performance, recovery)",
+        "",
+    )?)?;
+    let weekly_running_goal_km = parse_optional_goal(
+        &prompt_setting("Optional weekly running goal in kilometers (0-500)", "")?,
+        "Weekly running goal must be a whole number from 0 to 500 km.",
+    )?;
+    let weekly_training_sessions_goal = parse_optional_goal(
+        &prompt_setting("Optional weekly training-session goal (1-14)", "")?,
+        "Weekly training-session goal must be a whole number from 1 to 14.",
+    )?;
+    if weekly_running_goal_km.is_some_and(|goal| goal > 500) {
+        return Err(AppError::Message(
+            "Weekly running goal must be between 0 and 500 km.".into(),
+        ));
+    }
+    if weekly_training_sessions_goal.is_some_and(|goal| !(1..=14).contains(&goal)) {
+        return Err(AppError::Message(
+            "Weekly training-session goal must be between 1 and 14.".into(),
+        ));
+    }
     let cache_enabled = prompt_setting("Enable encrypted local cache (yes/no)", "yes")?;
     let cache_enabled = match cache_enabled.to_ascii_lowercase().as_str() {
         "yes" | "y" => true,
@@ -947,7 +1039,30 @@ fn prompt_preferences() -> Result<Config, AppError> {
         timezone,
         units,
         cache_enabled,
+        athlete_profile: (training_focus.is_some()
+            || weekly_running_goal_km.is_some()
+            || weekly_training_sessions_goal.is_some())
+        .then_some(AthleteProfile {
+            training_focus,
+            weekly_running_goal_km,
+            weekly_training_sessions_goal,
+        }),
     })
+}
+
+fn parse_optional_goal<T>(value: &str, error_message: &str) -> Result<Option<T>, AppError>
+where
+    T: std::str::FromStr,
+{
+    if value.trim().is_empty() {
+        Ok(None)
+    } else {
+        value
+            .trim()
+            .parse()
+            .map(Some)
+            .map_err(|_| AppError::Message(error_message.into()))
+    }
 }
 
 fn prompt_setting(label: &str, default: &str) -> Result<String, AppError> {
@@ -1075,6 +1190,31 @@ mod tests {
     fn accepts_iso_date_and_rejects_ambiguous_date() {
         assert_eq!(parse_date(Some("2026-12-14".into())).unwrap(), "2026-12-14");
         assert!(parse_date(Some("12/14/2026".into())).is_err());
+    }
+
+    #[test]
+    fn athlete_profile_accepts_only_known_focuses_and_bounded_goals() {
+        assert!(matches!(
+            TrainingFocus::parse("running_performance").unwrap(),
+            Some(TrainingFocus::RunningPerformance)
+        ));
+        assert!(TrainingFocus::parse("").unwrap().is_none());
+        assert!(TrainingFocus::parse("medical_advice").is_err());
+        assert_eq!(
+            parse_optional_goal::<u16>("25", "invalid").unwrap(),
+            Some(25)
+        );
+        assert!(parse_optional_goal::<u16>("25.5", "invalid").is_err());
+        assert!(parse_optional_goal::<u16>("", "invalid").unwrap().is_none());
+        let profile = AthleteProfile {
+            training_focus: Some(TrainingFocus::Endurance),
+            weekly_running_goal_km: Some(25),
+            weekly_training_sessions_goal: Some(4),
+        };
+        let serialized = serde_json::to_value(profile).unwrap();
+        assert_eq!(serialized["training_focus"], "endurance");
+        assert_eq!(serialized["weekly_running_goal_km"], 25);
+        assert_eq!(serialized["weekly_training_sessions_goal"], 4);
     }
 
     #[test]

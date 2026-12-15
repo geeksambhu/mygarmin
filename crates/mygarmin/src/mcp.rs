@@ -411,6 +411,47 @@ impl MyGarmin {
     }
 
     #[tool(
+        name = "get_athlete_profile",
+        description = "Read only the user's optional local training preferences and goals. These are user-configured preferences, not Garmin measurements or medical guidance.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn get_athlete_profile(
+        &self,
+        Parameters(_args): Parameters<NoArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let demo = env::var("MYGARMIN_DEMO").as_deref() == Ok("1");
+        let profile = if demo {
+            Some(json!({
+                "training_focus": "endurance",
+                "weekly_running_goal_km": 25,
+                "weekly_training_sessions_goal": 4
+            }))
+        } else {
+            load_config()
+                .map_err(mcp_error)?
+                .athlete_profile
+                .map(|profile| {
+                    json!({
+                        "training_focus": profile.training_focus.map(|focus| focus.as_str()),
+                        "weekly_running_goal_km": profile.weekly_running_goal_km,
+                        "weekly_training_sessions_goal": profile.weekly_training_sessions_goal
+                    })
+                })
+        };
+        Ok(CallToolResult::structured(json!({
+            "configured": profile.is_some(),
+            "source": if demo { "synthetic demonstration profile" } else { "local user configuration" },
+            "demo": demo,
+            "classification": "User-configured goals; not Garmin measurements",
+            "profile": profile
+        })))
+    }
+
+    #[tool(
         name = "get_daily_summary",
         description = "Get the documented Garmin daily summary for a local calendar date. Omit date for today.",
         annotations(
