@@ -20,6 +20,7 @@ type AppError = GarminError;
 const API: &str = "https://personal.connectapi.garmin.com";
 const TOKEN_URL: &str = "https://personal.connectapi.garmin.com/personalapitoken-service/personal-api/personal-api-key/token";
 const MAX_CONCURRENT_REQUESTS: usize = 4;
+const MAX_ACTIVITY_FILE_BYTES: usize = 64 * 1024 * 1024;
 
 struct AuthState {
     token: Option<SecretString>,
@@ -169,6 +170,35 @@ impl Garmin {
     }
 
     pub async fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, GarminError> {
+        match self.request_bytes(path, query, 2 * 1024 * 1024).await? {
+            Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            None => Ok(Value::Null),
+        }
+    }
+
+    pub async fn download_activity_file(&self, activity_id: &str) -> Result<Vec<u8>, GarminError> {
+        validate_activity_id(activity_id)?;
+        let path = format!("/download-service/files/activity/{activity_id}");
+        let bytes = self
+            .request_bytes(&path, &[], MAX_ACTIVITY_FILE_BYTES)
+            .await?
+            .ok_or_else(|| {
+                GarminError::Message("Garmin returned an empty activity file.".into())
+            })?;
+        if !is_zip_archive(&bytes) {
+            return Err(GarminError::Message(
+                "Garmin activity download was not a valid ZIP archive.".into(),
+            ));
+        }
+        Ok(bytes)
+    }
+
+    async fn request_bytes(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+        response_limit: usize,
+    ) -> Result<Option<Vec<u8>>, GarminError> {
         let _permit = self
             .request_permits
             .acquire()
@@ -219,12 +249,17 @@ impl Garmin {
                 return Err(AppError::Message(api_message(status)));
             }
             if status == StatusCode::NO_CONTENT {
-                return Ok(Value::Null);
+                return Ok(None);
             }
-            let bytes = read_bounded(response, 2 * 1024 * 1024).await?;
-            return Ok(serde_json::from_slice(&bytes)?);
+            return read_bounded(response, response_limit).await.map(Some);
         }
     }
+}
+
+fn is_zip_archive(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"PK\x03\x04")
+        || bytes.starts_with(b"PK\x05\x06")
+        || bytes.starts_with(b"PK\x07\x08")
 }
 
 fn retry_delay(response: &reqwest::Response, attempt: u8) -> Option<Duration> {
@@ -820,6 +855,137 @@ mod tests {
             serde_json::json!({"steps": 84})
         );
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn activity_download_uses_fixed_path_and_returns_zip_bytes() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for request_number in 0..2 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0; 1024];
+                loop {
+                    let count = stream.read(&mut buffer).await.unwrap();
+                    if count == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..count]);
+                    if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let (status, headers, body) = if request_number == 0 {
+                    assert!(request.starts_with(b"POST /token "));
+                    (
+                        "200 OK",
+                        "Content-Type: application/json\r\n",
+                        r#"{"access_token":"synthetic-access-token","expires_in":86400}"#
+                            .as_bytes(),
+                    )
+                } else {
+                    let request = String::from_utf8(request).unwrap();
+                    assert!(request.starts_with("GET /download-service/files/activity/9001001 "));
+                    assert!(request.contains("Bearer synthetic-access-token"));
+                    (
+                        "200 OK",
+                        "Content-Type: application/zip\r\n",
+                        b"PK\x03\x04synthetic archive".as_slice(),
+                    )
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+                stream.write_all(body).await.unwrap();
+            }
+        });
+
+        let base = format!("http://{address}");
+        let client = Garmin::with_urls(
+            SecretString::from("synthetic-test-key"),
+            base.clone(),
+            format!("{base}/token"),
+        )
+        .unwrap();
+        assert_eq!(
+            client.download_activity_file("9001001").await.unwrap(),
+            b"PK\x03\x04synthetic archive"
+        );
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn activity_download_rejects_declared_oversized_responses() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for request_number in 0..2 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0; 1024];
+                loop {
+                    let count = stream.read(&mut buffer).await.unwrap();
+                    if count == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..count]);
+                    if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let (content_type, body, content_length) = if request_number == 0 {
+                    let body = br#"{"access_token":"synthetic-access-token","expires_in":86400}"#;
+                    ("application/json", body.as_slice(), body.len())
+                } else {
+                    assert!(request.starts_with(b"GET /download-service/files/activity/9001001 "));
+                    ("application/zip", &[][..], MAX_ACTIVITY_FILE_BYTES + 1)
+                };
+                let headers = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {content_length}\r\nConnection: close\r\n\r\n"
+                );
+                stream.write_all(headers.as_bytes()).await.unwrap();
+                stream.write_all(body).await.unwrap();
+            }
+        });
+
+        let base = format!("http://{address}");
+        let client = Garmin::with_urls(
+            SecretString::from("synthetic-test-key"),
+            base.clone(),
+            format!("{base}/token"),
+        )
+        .unwrap();
+        let error = client
+            .download_activity_file("9001001")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("size limit"));
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn activity_download_rejects_invalid_ids_before_network_access() {
+        let client = Garmin::with_urls(
+            SecretString::from("synthetic-test-key"),
+            "http://127.0.0.1:1".into(),
+            "http://127.0.0.1:1/token".into(),
+        )
+        .unwrap();
+        assert!(client.download_activity_file("../9001001").await.is_err());
+        assert!(client.download_activity_file("0").await.is_err());
+    }
+
+    #[test]
+    fn zip_signature_check_accepts_zip_headers_only() {
+        assert!(is_zip_archive(b"PK\x03\x04data"));
+        assert!(is_zip_archive(b"PK\x05\x06data"));
+        assert!(is_zip_archive(b"PK\x07\x08data"));
+        assert!(!is_zip_archive(b"{\"access_token\":\"not-a-zip\"}"));
+        assert!(!is_zip_archive(b""));
     }
 
     #[test]

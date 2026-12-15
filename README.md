@@ -11,6 +11,7 @@ Privacy-first Garmin Connect Personal API client, MCP stdio server, CLI, and Age
 - Hidden terminal entry for a Garmin Personal API key, followed by a live profile check.
 - OS credential-store support for the Garmin API key; systemd/container deployments can use a permission-restricted secret file. Access tokens stay in memory and renew after HTTP 401.
 - Read-only Garmin requests for daily summaries, sleep, bounded and filterable activity search, and activity details.
+- Explicit local download of an original Garmin activity ZIP; route-bearing files require `--include-location` and are never returned through MCP.
 - Official `rmcp` MCP stdio transport with typed tool schemas for those operations plus connection status and capability discovery.
 - Synthetic demo output with explicit demo markers.
 - Optional encrypted local cache with expiry and purge controls; no telemetry.
@@ -27,6 +28,7 @@ mygarmin today --json
 mygarmin metric vo2-max --days 28 --json
 mygarmin trends resting-heart-rate --days 28 --json
 mygarmin activities --days 7 --limit 20 --activity-type running --json
+mygarmin export-activity 9001001 --include-location --output ./activity.zip
 ```
 
 Garmin displays a Personal API key once. In Garmin Connect Web, open **Profile & Account → Settings → Personal API Key**, create the key, then enter it at the hidden prompt. Details: [Garmin API key setup](docs/garmin-api-key.md).
@@ -80,7 +82,7 @@ Measurement values remain in Garmin's units; the selected display-unit preferenc
 - On macOS and Windows, `mygarmin auth login` stores the key in the OS credential store. On headless Linux, provide a `MYGARMIN_API_KEY_FILE` file readable only by the service account (mode `0600`).
 - Remote HTTP has a separate origin bearer check. It is intended to sit behind Cloudflare MCP Portal Managed OAuth and an owner-only Access policy; do not expose the MyGarmin origin directly. This external authorization topology remains unverified live.
 - The Garmin Personal API is for an individual's own data, not a hosted multi-user commercial service. This server is not Garmin-certified.
-- GPS, route and location fields are recursively stripped from ordinary activity responses. Precise location access is not implemented.
+- GPS, route and location fields are recursively stripped from ordinary activity responses. The CLI's original ZIP export is a separate explicit opt-in (`--include-location`) and may contain precise routes; it writes a new private file and never sends it to an assistant.
 
 Read [security model](docs/security.md), [privacy](docs/privacy.md), and [known limitations](docs/troubleshooting.md).
 

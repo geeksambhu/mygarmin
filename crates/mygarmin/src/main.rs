@@ -500,6 +500,7 @@ pub(crate) fn capabilities() -> Value {
             "activity search",
             "activity details",
             "activity workout segments",
+            "explicit local activity ZIP download (CLI only; requires --include-location and is never returned to assistants)",
             "activity type reference",
             "steps range",
             "stress range",
@@ -520,8 +521,7 @@ pub(crate) fn capabilities() -> Value {
             "menstrual-cycle summary and day view (explicitly requested tool only)"
         ],
         "documented_but_not_implemented": [
-            "profile settings",
-            "activity FIT download (contains potentially sensitive route data and is not returned to assistants)"
+            "profile settings"
         ],
         "not_listed_in_reviewed_personal_api_swagger": [
             "personal records",
@@ -588,6 +588,17 @@ enum CommandKind {
         activity_sub_type: Option<String>,
         #[arg(long)]
         json: bool,
+    },
+    /// Save Garmin's original activity ZIP, which may include precise route data.
+    ExportActivity {
+        /// Positive numeric Garmin activity identifier.
+        activity_id: String,
+        /// Required opt-in because the archive may contain precise location and device data.
+        #[arg(long, required = true, action = clap::ArgAction::SetTrue)]
+        include_location: bool,
+        /// New output path; existing files are never overwritten.
+        #[arg(long)]
+        output: Option<PathBuf>,
     },
     /// Query one allowlisted Garmin metric without opening an MCP client.
     Metric {
@@ -794,6 +805,33 @@ async fn run() -> Result<(), AppError> {
             }
             let search = ActivitySearch::new(offset, limit, activity_type, activity_sub_type)?;
             print_query("activities", None, None, days, as_json, Some(search)).await?
+        }
+        CommandKind::ExportActivity {
+            activity_id,
+            include_location,
+            output,
+        } => {
+            if !include_location {
+                return Err(AppError::Message(
+                    "Activity archives may contain precise location. Re-run with `--include-location` to confirm the local export.".into(),
+                ));
+            }
+            let output =
+                output.unwrap_or_else(|| PathBuf::from(format!("activity-{activity_id}.zip")));
+            if output == Path::new("-") {
+                return Err(AppError::Message(
+                    "Activity archives cannot be written to standard output.".into(),
+                ));
+            }
+            let archive = Garmin::new(load_api_key()?)?
+                .download_activity_file(&activity_id)
+                .await?;
+            save_activity_archive(&output, &archive)?;
+            println!(
+                "Saved {bytes} bytes to {}. The Garmin ZIP may contain precise GPS and device data.",
+                output.display(),
+                bytes = archive.len()
+            );
         }
         CommandKind::Metric {
             metric,
@@ -1186,6 +1224,24 @@ fn demo_daily() -> Value {
     json!({"demo":true,"date":"2026-06-17","steps":8421,"distanceMeters":6230,"activeCalories":487,"restingCalories":1680,"restingHeartRateBpm":54,"stressAverage":27,"bodyBattery":{"charged":61,"drained":38},"source":"synthetic demo data"})
 }
 
+fn save_activity_archive(path: &Path, bytes: &[u8]) -> Result<(), AppError> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    use std::io::Write as _;
+    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err(AppError::Io(error));
+    }
+    Ok(())
+}
+
 pub(crate) fn redact_location_in_place(value: &mut Value) {
     match value {
         Value::Object(map) => {
@@ -1319,6 +1375,52 @@ mod tests {
         ));
         assert_eq!(MetricName::Steps.max_days(), 28);
         assert_eq!(MetricName::Vo2Max.max_days(), 90);
+    }
+
+    #[test]
+    fn activity_export_requires_explicit_location_opt_in() {
+        assert!(Cli::try_parse_from(["mygarmin", "export-activity", "9001001"]).is_err());
+        let parsed = Cli::try_parse_from([
+            "mygarmin",
+            "export-activity",
+            "9001001",
+            "--include-location",
+        ])
+        .unwrap();
+        assert!(matches!(
+            parsed.command,
+            CommandKind::ExportActivity {
+                activity_id,
+                include_location: true,
+                output: None,
+            } if activity_id == "9001001"
+        ));
+    }
+
+    #[test]
+    fn activity_export_creates_private_files_without_overwriting() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "mygarmin-activity-export-test-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("activity.zip");
+        save_activity_archive(&path, b"PK\x03\x04synthetic").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"PK\x03\x04synthetic");
+        assert!(save_activity_archive(&path, b"replacement").is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

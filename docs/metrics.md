@@ -9,6 +9,7 @@ Coverage describes this code, not what any account or device records. The Garmin
 | Activity search | `GET /activitylist-service/activities/search/activities` | Implemented with 1–100 records per page, zero-based offset up to 10000, and optional Garmin activity type/subtype filters for a 1–90 day date range. Responses report returned count and a next offset only when the page is full and the offset remains within the local bound. |
 | Activity details | `GET /activity-service/activity/{activityId}` | Implemented for numeric activity IDs. Recognized GPS, route, location, and device identifiers are removed. |
 | Workout segments | `GET /activity-service/activity/{activityId}/workouts` | Implemented. Returns Garmin's workout segments if recorded; no custom exercise inference. |
+| Original activity archive | `GET /download-service/files/activity/{activityId}` | Implemented as `mygarmin export-activity ID --include-location --output PATH`. The CLI saves Garmin's ZIP unchanged, requires an explicit location opt-in, creates a new mode-0600 file, refuses overwrite, and never returns the archive through MCP. Downloads are capped at 64 MiB. |
 | Steps | `GET /usersummary-service/stats/steps/daily/{startDate}/{endDate}` | Implemented, Garmin documents a maximum 28-day range. |
 | Stress | `GET /usersummary-service/stats/stress/daily/{startDate}/{endDate}` | Implemented, Garmin documents a maximum 28-day range. |
 | Hydration | `GET /usersummary-service/stats/hydration/daily/{startDate}/{endDate}` | Implemented, Garmin documents a maximum 31-day range. |
@@ -26,7 +27,7 @@ Coverage describes this code, not what any account or device records. The Garmin
 | Food logs | `GET /nutrition-service/food/logs/{calendarDate}` | Implemented for one date; may contain sensitive nutrition data. |
 | Activity types | `GET /activity-service/activity/activityTypes/simple` | Implemented as reference data; does not return a user's activity history. |
 | Menstrual cycle summary and day view | `GET /periodichealth-service/menstrualcycle/summary/{calendarDate}` and `/dayview/{calendarDate}?todayDate={todayDate}` | Implemented behind a dedicated sensitive MCP tool. It should be called only when the user explicitly asks for cycle information, never as part of a general health summary. |
-| Profile settings; activity FIT download | Listed in the official Personal Swagger | Documented, not implemented by this version. FIT files may contain precise routes and are not sent to assistants. |
+| Profile settings | Listed in the official Personal Swagger | Documented, not implemented by this version. |
 | Personal records | No operation in the reviewed Personal API Swagger | Unsupported; no endpoint is inferred. |
 | Training readiness/status/load, training calendar/plans, race predictions, independent activity streams, strength exercise sets | Not listed as operations in the reviewed Personal API Swagger | Unsupported by this Personal API integration; do not infer them from device availability or other Garmin programs. |
 | Local descriptive trends and weekly report | Derived only from the listed daily summary fields in [analytics docs](analytics.md) | Implemented for seven allowlisted fields; `get_weekly_report` compares adjacent seven-day windows, while `get_trends` supports 7/14/28/90-day windows. Other local metrics and file imports are not implemented. |
@@ -35,6 +36,6 @@ Raw query output preserves Garmin's response payload under `data`; envelope meta
 
 Use MCP `get_daily_summaries` with either inclusive `start_date` and `end_date`, or `end_date` and `days` (1–90). The CLI equivalent is `mygarmin metric daily-summaries --date YYYY-MM-DD --days 7`. This operation preserves Garmin's V2 `data` array and grouped measurements; it does not infer a measurement when Garmin omits a field.
 
-The 90-day cap for added history operations is a local request bound, not a claim about Garmin's own maximum. Ordinary activity tools continue to remove recognized location and device identifiers. No import/export or precise location tool is provided.
+The 90-day cap for added history operations is a local request bound, not a claim about Garmin's own maximum. Ordinary activity tools continue to remove recognized location and device identifiers. There is no MCP precise-location tool; the local CLI ZIP export is the only route-bearing feature and requires `--include-location`.
 
-Official source: [Garmin Personal API Swagger](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/), reviewed 2026-12-15. Endpoint shapes were cross-checked against Garmin's [official Personal API client reference](https://github.com/garmin/connect-personal-api-python); its code was not copied.
+Official sources: [Garmin Personal API Swagger](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/) and Garmin's [Personal API client reference](https://github.com/garmin/connect-personal-api-python), reviewed 2026-12-15. The API client reference identifies the activity download response as ZIP bytes; its code was not copied.
