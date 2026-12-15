@@ -1074,7 +1074,11 @@ where
 
 fn prompt_setting(label: &str, default: &str) -> Result<String, AppError> {
     use std::io::Write as _;
-    print!("{label} [{default}]: ");
+    if default.is_empty() {
+        print!("{label}: ");
+    } else {
+        print!("{label} [{default}]: ");
+    }
     io::stdout().flush()?;
     let mut value = String::new();
     io::stdin().read_line(&mut value)?;
