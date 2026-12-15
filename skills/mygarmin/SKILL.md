@@ -5,7 +5,7 @@ license: MIT
 compatibility: Requires mygarmin configured locally, or compatible Garmin MCP tools supplied by the host. Never request Garmin credentials in chat.
 metadata:
   author: geeksambhu
-  version: "0.1.0-alpha.8"
+  version: "0.1.0-alpha.9"
 ---
 
 # Garmin Connect

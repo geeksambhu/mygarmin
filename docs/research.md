@@ -34,7 +34,7 @@ Competitor review is not a security audit of those repositories. No external cod
 3. Keep a fixed Garmin host and fixed documented endpoint paths; callers cannot choose arbitrary URLs. Disable redirects and cap response bodies. Locally cap multi-day requests at 90 days where the API reference does not establish a smaller limit, without describing that local guard as a Garmin rate or range limit.
 4. Retry an expired access token once. Retry idempotent GETs for 429 and selected 5xx responses at most twice, honor a bounded `Retry-After`, use short exponential delay with jitter when Garmin omits a usable header, and cap in-flight Garmin operations per client.
 5. Retain Garmin's response fields for currently implemented operations, while adding explicit retrieval metadata and removing location/device-identifying fields from activity results.
-6. Do not persist health records in the preview. Add encrypted storage only with an explicit key lifecycle, deletion behavior, and reviewed cryptographic library.
+6. Offer opt-in encrypted local caching with an independent key file, restrictive permissions, bounded response size, expiration, and purge/disable commands. Existing configs remain non-persistent until the user opts in; the setup wizard defaults to the encrypted cache.
 7. State unsupported Garmin metrics explicitly. Do not calculate unofficial Garmin scores or infer missing measurements.
 
 ## Supply-chain research

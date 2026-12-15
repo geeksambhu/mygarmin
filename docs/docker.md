@@ -5,9 +5,9 @@ Build and run the same loopback-only HTTP MCP server using Docker Compose on Lin
 ## Configure
 
 1. Install Docker Engine with Compose v2 from the official Docker distribution for your OS.
-2. Copy `.env.docker.example` to `.env`. Set `MYGARMIN_UID` and `MYGARMIN_GID` to the owner IDs for the host files (`id -u` and `id -g`), and set an exact `MYGARMIN_ALLOWED_HOSTS` value for the Cloudflare Tunnel origin hostname if using a tunnel.
-3. Copy `config.example.json` to `config.json`, then set the user's IANA timezone and units. This file contains preferences only.
-4. Create a `secrets` directory with mode `0700`. Place the Garmin Personal API key in `secrets/garmin-personal-api.key` and the independent random origin bearer in `secrets/http-origin-token`. Set both files to mode `0600`, owned by the UID/GID configured in `.env`. These are mounted as Compose secrets and are never passed as environment values or command arguments.
+2. Copy `.env.docker.example` to `.env`. Set `MYGARMIN_UID` and `MYGARMIN_GID` to the owner IDs for the host files (`id -u` and `id -g`), create `secrets` and `data` directories with mode `0700`, and set an exact `MYGARMIN_ALLOWED_HOSTS` value for the Cloudflare Tunnel origin hostname if using a tunnel.
+3. Run `mygarmin init` on the host with `MYGARMIN_CONFIG=./config.json`, `MYGARMIN_API_KEY_FILE=./secrets/garmin-personal-api.key`, and `MYGARMIN_CACHE_KEY_FILE=./secrets/cache-encryption.key`. The wizard accepts the Garmin key hidden, records timezone/units, and creates a separate random cache key when encrypted caching is enabled. Keep this key file present because Compose mounts it as a secret even if cache persistence is disabled. The Compose config can also be edited to set `cache_enabled` to `false` for no-persistence mode.
+4. Create an independent random origin bearer file at `secrets/http-origin-token`. Set the Garmin API key, cache encryption key, and origin bearer files to mode `0600`, owned by the UID/GID configured in `.env`. These are mounted as Compose secrets and are never passed as environment values or command arguments.
 5. Build and start the service:
 
 ```sh
@@ -20,4 +20,4 @@ Compose pulls the published release image by default. To build from the checked-
 
 The release workflow publishes multi-architecture images to `ghcr.io/geeksambhu/mygarmin` after the release binary and SBOM jobs pass. To use the published image, set `MYGARMIN_IMAGE` to the release tag and remove the `build:` section from the service.
 
-The Compose file uses no external database, cache, or telemetry. Garmin data is not persisted by this preview. Docker Compose on macOS/Windows and `docker compose run mygarmin init` are not supported by this host-networking setup.
+The Compose file uses an encrypted local SQLite cache in the host `data` directory when `cache_enabled` is true; the example config defaults it off. The host bind mount keeps ownership aligned with the configured non-root UID/GID. There is no external database or telemetry. Docker Compose on macOS/Windows and interactive `docker compose run mygarmin init` are not supported by this host-networking setup. Keep a separate backup of the cache key if you back up the encrypted data directory; the health records cannot be recovered without it.

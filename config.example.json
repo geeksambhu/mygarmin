@@ -1,4 +1,5 @@
 {
   "timezone": "UTC",
-  "units": "metric"
+  "units": "metric",
+  "cache_enabled": false
 }

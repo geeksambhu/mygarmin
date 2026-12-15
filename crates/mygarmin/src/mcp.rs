@@ -6,6 +6,7 @@ use crate::{
 };
 use chrono::{NaiveDate, Utc};
 use garmin_client::{ActivitySearch, endpoint, menstrual_endpoint};
+use mygarmin_storage::Cache;
 use rmcp::schemars::JsonSchema;
 use rmcp::{
     ErrorData as McpError, ServerHandler, ServiceExt,
@@ -15,13 +16,20 @@ use rmcp::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{env, sync::Arc};
+use std::{env, sync::Arc, time::Duration};
 use tokio::sync::Mutex;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct MyGarmin {
     tool_router: ToolRouter<Self>,
     client: Arc<Mutex<Option<Arc<Garmin>>>>,
+    cache: Arc<Mutex<Option<Arc<Cache>>>>,
+}
+
+impl std::fmt::Debug for MyGarmin {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("MyGarmin").finish_non_exhaustive()
+    }
 }
 
 impl MyGarmin {
@@ -29,6 +37,7 @@ impl MyGarmin {
         Self {
             tool_router: Self::tool_router(),
             client: Arc::new(Mutex::new(None)),
+            cache: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -38,6 +47,142 @@ impl MyGarmin {
             *client = Some(Arc::new(Garmin::new(load_api_key()?)?));
         }
         Ok(Arc::clone(client.as_ref().expect("client initialized")))
+    }
+
+    async fn cache(&self, enabled: bool) -> Result<Option<Arc<Cache>>, AppError> {
+        if !enabled {
+            return Ok(None);
+        }
+        let mut cached = self.cache.lock().await;
+        if let Some(cache) = cached.as_ref() {
+            return Ok(Some(Arc::clone(cache)));
+        }
+        let cache = Arc::new(
+            tokio::task::spawn_blocking(crate::load_cache)
+                .await
+                .map_err(|_| AppError::Message("local cache worker failed".into()))??,
+        );
+        *cached = Some(Arc::clone(&cache));
+        Ok(Some(cache))
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct CacheInfo {
+    pub(crate) enabled: bool,
+    pub(crate) hit: bool,
+    pub(crate) retrieved_at: String,
+}
+
+pub(crate) async fn query_data(
+    server: &MyGarmin,
+    name: &str,
+    date: &str,
+    activity_id: Option<&str>,
+    days: u16,
+    activity_search: Option<&ActivitySearch>,
+    cache: Option<Arc<Cache>>,
+) -> Result<(Value, CacheInfo), McpError> {
+    let key = format!(
+        "v1|{name}|{date}|{}|{days}|{activity_search:?}",
+        activity_id.unwrap_or_default()
+    );
+    if let Some(cache) = cache.as_ref() {
+        let cache_for_worker = Arc::clone(cache);
+        let key_for_worker = key.clone();
+        let cached = tokio::task::spawn_blocking(move || cache_for_worker.get(&key_for_worker))
+            .await
+            .map_err(mcp_error)?
+            .map_err(mcp_error)?;
+        if let Some(entry) = cached
+            && let (Some(data), Some(retrieved_at)) = (
+                entry.get("data").cloned(),
+                entry
+                    .get("retrieved_at_utc")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            )
+        {
+            return Ok((
+                data,
+                CacheInfo {
+                    enabled: true,
+                    hit: true,
+                    retrieved_at,
+                },
+            ));
+        }
+    }
+
+    let client = server.client().await.map_err(mcp_error)?;
+    let mut data = endpoint(&client, name, date, activity_id, days, activity_search)
+        .await
+        .map_err(mcp_error)?;
+    if name == "activity" || name == "activities" || name == "activity_workouts" {
+        redact_location_in_place(&mut data);
+    }
+    let retrieved_at = Utc::now().to_rfc3339();
+    let cache_enabled = cache.is_some();
+    if let Some(cache) = cache {
+        let cache_entry = json!({"data": data, "retrieved_at_utc": retrieved_at});
+        let cache_for_worker = Arc::clone(&cache);
+        let key_for_worker = key;
+        let ttl = if days == 1 {
+            Duration::from_secs(15 * 60)
+        } else {
+            Duration::from_secs(6 * 60 * 60)
+        };
+        tokio::task::spawn_blocking(move || {
+            cache_for_worker.put(&key_for_worker, &cache_entry, ttl)
+        })
+        .await
+        .map_err(mcp_error)?
+        .map_err(mcp_error)?;
+    }
+    Ok((
+        data,
+        CacheInfo {
+            enabled: cache_enabled,
+            hit: false,
+            retrieved_at,
+        },
+    ))
+}
+
+pub(crate) async fn query_for_cli(
+    name: &str,
+    date: &str,
+    activity_id: Option<&str>,
+    days: u16,
+    activity_search: Option<&ActivitySearch>,
+    cache_enabled: bool,
+) -> Result<(Value, CacheInfo), AppError> {
+    let server = MyGarmin::new();
+    let cache = server.cache(cache_enabled).await?;
+    query_data(
+        &server,
+        name,
+        date,
+        activity_id,
+        days,
+        activity_search,
+        cache,
+    )
+    .await
+    .map_err(|error| AppError::Message(error.to_string()))
+}
+
+pub(crate) fn annotate_cache(envelope: &mut Value, info: CacheInfo) {
+    envelope["cache"] = json!({"enabled": info.enabled, "hit": info.hit});
+    if info.hit {
+        envelope["retrieved_at_utc"] = json!(info.retrieved_at);
+        envelope["freshness"] = json!(format!(
+            "encrypted local cache retrieved {}; Garmin source synchronization age is unknown",
+            info.retrieved_at
+        ));
+        envelope["warnings"] = json!([
+            "Response came from the encrypted local cache; Garmin source synchronization time is unavailable."
+        ]);
     }
 }
 
@@ -304,24 +449,31 @@ impl MyGarmin {
             .checked_sub_signed(chrono::Duration::days(i64::from(days - 1)))
             .ok_or_else(|| McpError::invalid_params("date range is out of bounds", None))?;
         let demo = env::var("MYGARMIN_DEMO").as_deref() == Ok("1");
-        let records = if demo {
-            synthetic_daily_summaries(end, days)
+        let (records, cache_info) = if demo {
+            (
+                synthetic_daily_summaries(end, days),
+                CacheInfo {
+                    enabled: false,
+                    hit: false,
+                    retrieved_at: Utc::now().to_rfc3339(),
+                },
+            )
         } else {
-            load_config().map_err(mcp_error)?;
-            let client = self.client().await.map_err(mcp_error)?;
-            endpoint(&client, "daily_summaries", &end_date, None, days, None)
-                .await
-                .map_err(mcp_error)?
+            let config = load_config().map_err(mcp_error)?;
+            let cache = self.cache(config.cache_enabled).await.map_err(mcp_error)?;
+            query_data(self, "daily_summaries", &end_date, None, days, None, cache).await?
         };
         let analytics = summarize(&records, args.metric.metric(), start, end);
-        Ok(CallToolResult::structured(json!({
+        let mut response = json!({
             "requested_period": format!("{start}..{end}"),
             "source": if demo { "synthetic demonstration data" } else { "Garmin Connect Personal API" },
-            "retrieved_at_utc": Utc::now().to_rfc3339(),
+            "retrieved_at_utc": cache_info.retrieved_at.clone(),
             "classification": if demo { "Synthetic derived example; not a Garmin API response" } else { "Locally derived from Garmin-reported daily fields" },
             "demo": demo,
             "analytics": analytics
-        })))
+        });
+        annotate_cache(&mut response, cache_info);
+        Ok(CallToolResult::structured(response))
     }
 
     #[tool(
@@ -590,36 +742,51 @@ async fn tool_result(
 ) -> Result<CallToolResult, McpError> {
     let demo = env::var("MYGARMIN_DEMO").as_deref() == Ok("1");
     let query_date = date.map(str::to_owned).unwrap_or_else(current_date);
-    let configured_units = if demo {
+    let config = if demo {
         None
     } else {
-        Some(load_config().map_err(mcp_error)?.units)
+        Some(load_config().map_err(mcp_error)?)
     };
-    let data = if demo {
+    let configured_units = config.as_ref().map(|config| config.units.as_str());
+    let (data, cache_info) = if demo {
         if name == "daily_summaries" {
             let end = NaiveDate::parse_from_str(&query_date, "%Y-%m-%d")
                 .map_err(|_| McpError::invalid_params("date must use YYYY-MM-DD", None))?;
-            synthetic_daily_summaries(end, days)
+            (
+                synthetic_daily_summaries(end, days),
+                CacheInfo {
+                    enabled: false,
+                    hit: false,
+                    retrieved_at: Utc::now().to_rfc3339(),
+                },
+            )
         } else {
-            demo_response(name)
-                .ok_or_else(|| McpError::invalid_params("This tool has no demo fixture", None))?
+            (
+                demo_response(name).ok_or_else(|| {
+                    McpError::invalid_params("This tool has no demo fixture", None)
+                })?,
+                CacheInfo {
+                    enabled: false,
+                    hit: false,
+                    retrieved_at: Utc::now().to_rfc3339(),
+                },
+            )
         }
     } else {
-        let client = server.client().await.map_err(mcp_error)?;
-        let mut value = endpoint(
-            &client,
+        let cache = server
+            .cache(config.as_ref().is_some_and(|config| config.cache_enabled))
+            .await
+            .map_err(mcp_error)?;
+        query_data(
+            server,
             name,
             &query_date,
             activity_id,
             days,
             activity_search.as_ref(),
+            cache,
         )
-        .await
-        .map_err(mcp_error)?;
-        if name == "activity" || name == "activities" || name == "activity_workouts" {
-            redact_location_in_place(&mut value);
-        }
-        value
+        .await?
     };
     let pagination = activity_search
         .as_ref()
@@ -628,8 +795,9 @@ async fn tool_result(
         requested_period(name, date, activity_id, days),
         data,
         demo,
-        configured_units.as_deref(),
+        configured_units,
     );
+    annotate_cache(&mut envelope, cache_info);
     if let Some(pagination) = pagination {
         envelope["pagination"] = pagination;
     }
@@ -752,6 +920,24 @@ pub(crate) async fn serve_stdio() -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_response_reports_original_retrieval_time_and_unknown_sync_freshness() {
+        let retrieved_at = "2026-12-15T12:00:00+00:00".to_owned();
+        let mut envelope = response_envelope("today".into(), json!({"steps": 100}), false, None);
+        annotate_cache(
+            &mut envelope,
+            CacheInfo {
+                enabled: true,
+                hit: true,
+                retrieved_at: retrieved_at.clone(),
+            },
+        );
+        assert_eq!(envelope["cache"]["hit"], true);
+        assert_eq!(envelope["retrieved_at_utc"], retrieved_at);
+        assert!(envelope["freshness"].as_str().unwrap().contains("unknown"));
+        assert!(envelope["warnings"][0].as_str().unwrap().contains("cache"));
+    }
 
     #[test]
     fn daily_summary_range_accepts_inclusive_dates_and_bounded_days() {

@@ -9,6 +9,7 @@
 *.sqlite*
 *.db
 config.json
+data/
 secrets/
 .secrets/
 *.key

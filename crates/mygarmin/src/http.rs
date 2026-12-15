@@ -124,10 +124,19 @@ fn router(
 }
 
 async fn ready() -> impl IntoResponse {
-    match (load_config(), load_api_key()) {
-        (Ok(_), Ok(_)) => (StatusCode::OK, "ready"),
-        _ => (StatusCode::SERVICE_UNAVAILABLE, "not ready"),
+    let config = load_config();
+    if config.is_err() || load_api_key().is_err() {
+        return (StatusCode::SERVICE_UNAVAILABLE, "not ready");
     }
+    if config.is_ok_and(|config| config.cache_enabled)
+        && !matches!(
+            tokio::task::spawn_blocking(crate::load_cache).await,
+            Ok(Ok(_))
+        )
+    {
+        return (StatusCode::SERVICE_UNAVAILABLE, "not ready");
+    }
+    (StatusCode::OK, "ready")
 }
 
 async fn require_origin_bearer(

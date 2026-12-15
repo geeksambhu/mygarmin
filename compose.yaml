@@ -1,6 +1,6 @@
 services:
   mygarmin:
-    image: ${MYGARMIN_IMAGE:-ghcr.io/geeksambhu/mygarmin:v0.1.0-alpha.8}
+    image: ${MYGARMIN_IMAGE:-ghcr.io/geeksambhu/mygarmin:v0.1.0-alpha.9}
     build:
       context: .
       dockerfile: Dockerfile
@@ -19,12 +19,15 @@ services:
       HOME: /var/lib/mygarmin
       MYGARMIN_CONFIG: /etc/mygarmin/config.json
       MYGARMIN_API_KEY_FILE: /run/secrets/garmin_api_key
+      MYGARMIN_CACHE_KEY_FILE: /run/secrets/cache_encryption_key
       MYGARMIN_HTTP_BEARER_TOKEN_FILE: /run/secrets/http_origin_token
       MYGARMIN_ALLOWED_HOSTS: ${MYGARMIN_ALLOWED_HOSTS:-127.0.0.1:18787,localhost:18787}
     volumes:
       - ${MYGARMIN_CONFIG_FILE:-./config.json}:/etc/mygarmin/config.json:ro
+      - ${MYGARMIN_DATA_DIR:-./data}:/var/lib/mygarmin:rw
     secrets:
       - garmin_api_key
+      - cache_encryption_key
       - http_origin_token
     command: ["serve", "--http", "--bind", "127.0.0.1:18787"]
 
@@ -33,3 +36,5 @@ secrets:
     file: ${MYGARMIN_API_KEY_FILE:-./secrets/garmin-personal-api.key}
   http_origin_token:
     file: ${MYGARMIN_HTTP_BEARER_TOKEN_FILE:-./secrets/http-origin-token}
+  cache_encryption_key:
+    file: ${MYGARMIN_CACHE_KEY_FILE:-./secrets/cache-encryption.key}

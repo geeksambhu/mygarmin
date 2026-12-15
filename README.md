@@ -13,14 +13,14 @@ Privacy-first Garmin Connect Personal API client, MCP stdio server, CLI, and Age
 - Read-only Garmin requests for daily summaries, sleep, bounded and filterable activity search, and activity details.
 - Official `rmcp` MCP stdio transport with typed tool schemas for those operations plus connection status and capability discovery.
 - Synthetic demo output with explicit demo markers.
-- No health-data cache or telemetry.
+- Optional encrypted local cache with expiry and purge controls; no telemetry.
 
 ## Quick start
 
 Install Rust 2024 toolchain, then:
 
 ```sh
-cargo install --git https://github.com/geeksambhu/mygarmin --tag v0.1.0-alpha.8 --locked mygarmin
+cargo install --git https://github.com/geeksambhu/mygarmin --tag v0.1.0-alpha.9 --locked mygarmin
 mygarmin init
 mygarmin doctor
 mygarmin today --json
@@ -76,7 +76,7 @@ Measurement values remain in Garmin's units; the selected display-unit preferenc
 
 ## Security and limitations
 
-- Local read-only design, default stdio transport, no telemetry, no persisted health records.
+- Local read-only design, default stdio transport, no telemetry, optional encrypted cache with explicit purge controls.
 - On macOS and Windows, `mygarmin auth login` stores the key in the OS credential store. On headless Linux, provide a `MYGARMIN_API_KEY_FILE` file readable only by the service account (mode `0600`).
 - Remote HTTP has a separate origin bearer check. It is intended to sit behind Cloudflare MCP Portal Managed OAuth and an owner-only Access policy; do not expose the MyGarmin origin directly. This external authorization topology remains unverified live.
 - The Garmin Personal API is for an individual's own data, not a hosted multi-user commercial service. This server is not Garmin-certified.

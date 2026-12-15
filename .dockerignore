@@ -6,6 +6,7 @@
 .env.*
 !.env.docker.example
 target
+data
 **/secrets
 **/*.key
 **/*.fit

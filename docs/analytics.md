@@ -2,7 +2,7 @@
 
 # Local analytics
 
-`get_trends` computes a small set of deterministic summaries locally from Garmin's documented V2 daily summary fields. It does not persist records or call another AI service. Garmin-provided scores remain raw Garmin values; no Garmin score is recreated.
+`get_trends` computes a small set of deterministic summaries locally from Garmin's documented V2 daily summary fields. Calculations run at request time and never call another AI service. When caching is enabled, the raw Garmin response can be retained in the encrypted local cache according to the query TTL. Garmin-provided scores remain raw Garmin values; no Garmin score is recreated.
 
 Supported observed fields and units:
 

@@ -2,7 +2,7 @@
 name = "mygarmin"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.88"
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 garmin-client = { path = "../garmin-client" }
+mygarmin-storage = { path = "../mygarmin-storage" }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 chrono.workspace = true
 clap.workspace = true
@@ -29,6 +30,7 @@ rpassword = "7.5.5"
 schemars = "1.2.3"
 subtle = "=2.6.1"
 tokio-util = { version = "=0.7.20", features = ["rt"] }
+zeroize = "=1.9.2"
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -1,7 +1,8 @@
 use chrono::{NaiveDate, Utc};
 use chrono_tz::Tz;
 use clap::{Parser, Subcommand, ValueEnum};
-use garmin_client::{ActivitySearch, GarminError, endpoint};
+use garmin_client::{ActivitySearch, GarminError};
+use mygarmin_storage::{Cache, CacheError};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -27,6 +28,8 @@ pub(crate) enum AppError {
     Json(#[from] serde_json::Error),
     #[error("Garmin client failed: {0}")]
     Garmin(#[from] GarminError),
+    #[error("local cache failed: {0}")]
+    Cache(#[from] CacheError),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -35,6 +38,8 @@ struct Config {
     timezone: String,
     #[serde(default = "default_units")]
     units: String,
+    #[serde(default)]
+    cache_enabled: bool,
 }
 
 fn default_timezone() -> String {
@@ -52,6 +57,128 @@ fn config_path() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
         .join(".config/mygarmin/config.json")
+}
+
+fn cache_key_path() -> PathBuf {
+    if let Some(path) = env::var_os("MYGARMIN_CACHE_KEY_FILE") {
+        return PathBuf::from(path);
+    }
+    env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".config/mygarmin/secrets/cache-encryption.key")
+}
+
+fn cache_database_path() -> PathBuf {
+    if let Some(path) = env::var_os("MYGARMIN_CACHE_FILE") {
+        return PathBuf::from(path);
+    }
+    env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".local/share/mygarmin/cache.sqlite")
+}
+
+fn read_cache_key() -> Result<zeroize::Zeroizing<[u8; 32]>, AppError> {
+    let path = cache_key_path();
+    let metadata = fs::symlink_metadata(&path).map_err(|_| {
+        AppError::Message("Encrypted cache key is missing. Run `mygarmin cache enable`.".into())
+    })?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err(AppError::Message(
+            "Cache key path must be a regular file, not a symlink.".into(),
+        ));
+    }
+    if metadata.len() != 32 {
+        return Err(AppError::Message(
+            "Cache key file must contain exactly 32 random bytes.".into(),
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return Err(AppError::Message(
+                "Cache key file permissions must be 600 or stricter.".into(),
+            ));
+        }
+    }
+    let bytes = zeroize::Zeroizing::new(fs::read(path)?);
+    let key = <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| {
+        AppError::Message("Cache key file must contain exactly 32 random bytes.".into())
+    })?;
+    Ok(zeroize::Zeroizing::new(key))
+}
+
+fn ensure_cache_key() -> Result<(), AppError> {
+    if fs::symlink_metadata(cache_key_path()).is_ok() {
+        let _ = read_cache_key()?;
+        return Ok(());
+    }
+    let path = cache_key_path();
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        if !parent.exists() {
+            let mut builder = fs::DirBuilder::new();
+            builder.recursive(true).mode(0o700);
+            builder.create(parent)?;
+        }
+    }
+    #[cfg(not(unix))]
+    fs::create_dir_all(parent)?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = fs::symlink_metadata(parent)?;
+        if metadata.file_type().is_symlink()
+            || !metadata.is_dir()
+            || metadata.permissions().mode() & 0o077 != 0
+        {
+            return Err(AppError::Message(
+                "Cache key directory must be a private, non-symlink directory (mode 700).".into(),
+            ));
+        }
+    }
+    let key = Cache::generate_master_key()?;
+    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temporary)?;
+    use std::io::Write as _;
+    if let Err(error) = file.write_all(&key[..]).and_then(|()| file.sync_all()) {
+        let _ = fs::remove_file(&temporary);
+        return Err(AppError::Io(error));
+    }
+    drop(file);
+    if let Err(error) = fs::hard_link(&temporary, &path) {
+        let _ = fs::remove_file(&temporary);
+        if fs::symlink_metadata(&path).is_ok() {
+            let _ = read_cache_key()?;
+            return Ok(());
+        }
+        return Err(AppError::Io(error));
+    }
+    fs::remove_file(&temporary)?;
+    if let Ok(directory) = fs::File::open(parent) {
+        let _ = directory.sync_all();
+    }
+    Ok(())
+}
+
+pub(crate) fn load_cache() -> Result<Cache, AppError> {
+    let key = read_cache_key()?;
+    Ok(Cache::open(&cache_database_path(), &key[..])?)
 }
 
 pub(crate) fn current_date() -> String {
@@ -409,6 +536,8 @@ enum AuthCommand {
 enum CacheCommand {
     Status,
     Purge,
+    Enable,
+    Disable,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -523,8 +652,17 @@ async fn run() -> Result<(), AppError> {
             client
                 .get("/userprofile-service/userprofile/settings", &[])
                 .await?;
+            let storage = if cfg.cache_enabled {
+                let stats = load_cache()?.stats()?;
+                format!(
+                    "encrypted cache: OK ({} entries, {} encrypted bytes)",
+                    stats.entries, stats.encrypted_bytes
+                )
+            } else {
+                "no-persistence mode enabled".into()
+            };
             println!(
-                "Configuration: OK\nGarmin authentication and profile request: OK\nTimezone: {}\nUnits: {}\nStorage: no health-data cache enabled",
+                "Configuration: OK\nGarmin authentication and profile request: OK\nTimezone: {}\nUnits: {}\nStorage: {storage}",
                 cfg.timezone, cfg.units
             );
         }
@@ -605,22 +743,37 @@ async fn run() -> Result<(), AppError> {
                     AppError::Message("Date range is outside supported range.".into())
                 })?;
             let demo = env::var("MYGARMIN_DEMO").as_deref() == Ok("1");
-            let records = if demo {
-                mcp::synthetic_daily_summaries(end, days)
+            let (records, cache_info) = if demo {
+                (
+                    mcp::synthetic_daily_summaries(end, days),
+                    mcp::CacheInfo {
+                        enabled: false,
+                        hit: false,
+                        retrieved_at: Utc::now().to_rfc3339(),
+                    },
+                )
             } else {
-                load_config()?;
-                let client = Garmin::new(load_api_key()?)?;
-                endpoint(&client, "daily_summaries", &end_date, None, days, None).await?
+                let config = load_config()?;
+                mcp::query_for_cli(
+                    "daily_summaries",
+                    &end_date,
+                    None,
+                    days,
+                    None,
+                    config.cache_enabled,
+                )
+                .await?
             };
             let analytics = summarize(&records, metric.metric(), start, end);
-            let output = json!({
+            let mut output = json!({
                 "requested_period": {"start_date": start.to_string(), "end_date": end.to_string()},
                 "source": if demo { "synthetic demonstration data" } else { "Garmin Connect Personal API" },
-                "retrieved_at_utc": Utc::now().to_rfc3339(),
+                "retrieved_at_utc": cache_info.retrieved_at.clone(),
                 "classification": if demo { "Synthetic derived example; not a Garmin API response" } else { "Locally derived from Garmin-reported daily fields" },
                 "demo": demo,
                 "analytics": analytics
             });
+            mcp::annotate_cache(&mut output, cache_info);
             if as_json {
                 println!("{}", serde_json::to_string_pretty(&output)?);
             } else {
@@ -676,8 +829,46 @@ async fn run() -> Result<(), AppError> {
             return mcp::serve_stdio().await;
         }
         CommandKind::Cache { command } => match command {
-            CacheCommand::Status => println!("No health data is persisted."),
-            CacheCommand::Purge => println!("No health-data cache exists."),
+            CacheCommand::Status => {
+                let config = load_config()?;
+                if config.cache_enabled {
+                    let stats = load_cache()?.stats()?;
+                    println!(
+                        "Encrypted cache enabled: {} entries, {} encrypted bytes.",
+                        stats.entries, stats.encrypted_bytes
+                    );
+                } else {
+                    println!("Encrypted cache is disabled; no health data is persisted.");
+                }
+            }
+            CacheCommand::Purge => {
+                let config = load_config()?;
+                if config.cache_enabled {
+                    let removed = load_cache()?.purge_all()?;
+                    println!("Purged {removed} encrypted cache entries.");
+                } else {
+                    println!("Encrypted cache is disabled; no health data is persisted.");
+                }
+            }
+            CacheCommand::Enable => {
+                let mut config = load_config()?;
+                ensure_cache_key()?;
+                config.cache_enabled = true;
+                save_config(&config_path(), &config)?;
+                let _ = load_cache()?;
+                println!("Encrypted local cache enabled.");
+            }
+            CacheCommand::Disable => {
+                let mut config = load_config()?;
+                if config.cache_enabled {
+                    let removed = load_cache()?.purge_all()?;
+                    config.cache_enabled = false;
+                    save_config(&config_path(), &config)?;
+                    println!("Encrypted local cache disabled; purged {removed} entries.");
+                } else {
+                    println!("Encrypted cache is already disabled.");
+                }
+            }
         },
     }
     Ok(())
@@ -714,6 +905,7 @@ async fn auth_login() -> Result<(), AppError> {
         Config {
             timezone: default_timezone(),
             units: default_units(),
+            cache_enabled: false,
         }
     };
     auth_login_with_config(config).await
@@ -737,7 +929,21 @@ fn prompt_preferences() -> Result<Config, AppError> {
             "Units must be `metric` or `imperial`.".into(),
         ));
     }
-    Ok(Config { timezone, units })
+    let cache_enabled = prompt_setting("Enable encrypted local cache (yes/no)", "yes")?;
+    let cache_enabled = match cache_enabled.to_ascii_lowercase().as_str() {
+        "yes" | "y" => true,
+        "no" | "n" => false,
+        _ => {
+            return Err(AppError::Message(
+                "Choose `yes` or `no` for encrypted local caching.".into(),
+            ));
+        }
+    };
+    Ok(Config {
+        timezone,
+        units,
+        cache_enabled,
+    })
 }
 
 fn prompt_setting(label: &str, default: &str) -> Result<String, AppError> {
@@ -765,6 +971,9 @@ async fn auth_login_with_config(config: Config) -> Result<(), AppError> {
     client
         .get("/userprofile-service/userprofile/settings", &[])
         .await?;
+    if config.cache_enabled {
+        ensure_cache_key()?;
+    }
     let path = config_path();
     save_config(&path, &config)?;
     store_api_key(key.expose_secret())?;
@@ -784,20 +993,16 @@ async fn print_query(
     activity_search: Option<ActivitySearch>,
 ) -> Result<(), AppError> {
     let config = load_config()?;
-    let client = Garmin::new(load_api_key()?)?;
     let query_date = date.clone().unwrap_or_else(current_date);
-    let mut data = endpoint(
-        &client,
+    let (data, cache_info) = mcp::query_for_cli(
         name,
         &query_date,
         id.as_deref(),
         days,
         activity_search.as_ref(),
+        config.cache_enabled,
     )
     .await?;
-    if name == "activity" || name == "activities" {
-        redact_location_in_place(&mut data);
-    }
     let pagination = activity_search
         .as_ref()
         .map(|search| search.pagination(&data));
@@ -807,6 +1012,7 @@ async fn print_query(
         false,
         Some(&config.units),
     );
+    mcp::annotate_cache(&mut output, cache_info);
     if let Some(pagination) = pagination {
         output["pagination"] = pagination;
     }

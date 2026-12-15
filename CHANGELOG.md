@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-alpha.9
+
+- Add opt-in encrypted local SQLite caching with private files, independent keys, bounded payloads, expiry, status, purge, and disable controls.
+- Preserve no-persistence defaults for existing configurations; the first-run wizard asks before enabling the cache.
+- Report cache hits and retrieval time without claiming Garmin source synchronization freshness.
+- Review newly direct dependencies and SQLite build behavior; no RustSec full-graph audit tool is installed or claimed.
+- Live Garmin, Cloudflare Portal, and ChatGPT remain unverified until owner setup.
+
 ## 0.1.0-alpha.8
 
 - Add an inclusive daily summary range query for up to 90 days to the MCP server and CLI.
