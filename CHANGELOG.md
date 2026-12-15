@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Add a compact adjacent-week MCP report over seven documented Garmin daily fields, preserving sample counts and missing-data warnings.
+- Include the weekly report in `get_capabilities`; validate its date range with checked calendar arithmetic.
+- Require private configuration-file permissions and document the Pi deployment preferences file.
+- Clarify the Cloudflare Portal OAuth/origin-bearer split and the supported loopback Tunnel layout.
+- Verify the ARM64 container demo and authenticated Streamable HTTP flow on the Raspberry Pi using synthetic data only.
+- Garmin, Cloudflare Portal, and ChatGPT live connections remain unverified.
+
 ## 0.1.0-alpha.9
 
 - Add opt-in encrypted local SQLite caching with private files, independent keys, bounded payloads, expiry, status, purge, and disable controls.
