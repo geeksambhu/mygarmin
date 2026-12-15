@@ -11,6 +11,7 @@ use std::{
 };
 
 mod garmin;
+mod http;
 mod mcp;
 use garmin::{Garmin, endpoint, parse_date};
 
@@ -147,34 +148,48 @@ fn credential_entry() -> Result<keyring::Entry, AppError> {
 pub(crate) fn load_api_key() -> Result<SecretString, AppError> {
     if let Some(path) = env::var_os("MYGARMIN_API_KEY_FILE") {
         let path = PathBuf::from(path);
-        let metadata = fs::symlink_metadata(&path)
-            .map_err(|_| AppError::Message("Cannot access the configured secret file.".into()))?;
-        if !metadata.is_file() || metadata.file_type().is_symlink() {
-            return Err(AppError::Message(
-                "The API key secret path must be a regular file, not a symlink.".into(),
-            ));
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if metadata.permissions().mode() & 0o077 != 0 {
-                return Err(AppError::Message("The API key secret file must not be accessible by group or other users (chmod 600).".into()));
-            }
-        }
-        let key = fs::read_to_string(path).map_err(|_| {
-            AppError::Message("Cannot read the configured API key secret file.".into())
-        })?;
-        let key = key.trim().to_owned();
-        if key.is_empty() {
-            return Err(AppError::Message(
-                "The configured API key secret file is empty.".into(),
-            ));
-        }
-        return Ok(SecretString::from(key));
+        return read_protected_secret_file(&path, "Garmin API key");
     }
     credential_entry()?.get_password()
         .map(SecretString::from)
         .map_err(|_| AppError::Message("Garmin credentials are not available in the operating system keychain. Run `mygarmin auth login`.".into()))
+}
+
+pub(crate) fn read_protected_secret_file(
+    path: &Path,
+    description: &str,
+) -> Result<SecretString, AppError> {
+    let metadata = fs::symlink_metadata(path).map_err(|_| {
+        AppError::Message(format!(
+            "Cannot access the configured {description} secret file."
+        ))
+    })?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err(AppError::Message(format!(
+            "The {description} secret path must be a regular file, not a symlink."
+        )));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return Err(AppError::Message(format!(
+                "The {description} secret file must not be accessible by group or other users (chmod 600)."
+            )));
+        }
+    }
+    let value = fs::read_to_string(path).map_err(|_| {
+        AppError::Message(format!(
+            "Cannot read the configured {description} secret file."
+        ))
+    })?;
+    let value = value.trim().to_owned();
+    if value.is_empty() {
+        return Err(AppError::Message(format!(
+            "The configured {description} secret file is empty."
+        )));
+    }
+    Ok(SecretString::from(value))
 }
 
 fn store_api_key(key: &str) -> Result<(), AppError> {
@@ -281,6 +296,8 @@ enum CommandKind {
         stdio: bool,
         #[arg(long)]
         http: bool,
+        #[arg(long, default_value = "127.0.0.1:8787")]
+        bind: std::net::SocketAddr,
     },
     Cache {
         #[command(subcommand)]
@@ -390,9 +407,9 @@ async fn run() -> Result<(), AppError> {
                 }
             }
         },
-        CommandKind::Serve { http, .. } => {
+        CommandKind::Serve { http, bind, .. } => {
             if http {
-                return Err(AppError::Message("Only the local stdio transport is available in this build. Remote HTTP needs a configured OAuth 2.1 provider.".into()));
+                return crate::http::serve(bind).await;
             }
             return mcp::serve_stdio().await;
         }

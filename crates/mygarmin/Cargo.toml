@@ -13,6 +13,7 @@ name = "mygarmin"
 path = "src/main.rs"
 
 [dependencies]
+axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 chrono.workspace = true
 clap.workspace = true
 reqwest.workspace = true
@@ -20,12 +21,14 @@ serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 thiserror.workspace = true
-rmcp = { version = "=3.14.0", default-features = false, features = ["server", "macros", "transport-io", "base64"] }
+rmcp = { version = "=3.14.0", default-features = false, features = ["server", "macros", "transport-io", "transport-streamable-http-server", "base64"] }
 chrono-tz = "0.10.4"
 secrecy = "0.10.3"
 keyring = { version = "4.2.0", default-features = false, features = ["v1"] }
 rpassword = "7.5.5"
 schemars = "1.2.3"
+subtle = "=2.6.1"
+tokio-util = { version = "=0.7.20", features = ["rt"] }
 
 [lints.rust]
 unsafe_code = "forbid"

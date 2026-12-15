@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-alpha.2
+
+- Add authenticated loopback Streamable HTTP transport using the official RMCP server transport.
+- Require a separate mode-0600 origin bearer secret; validate hosts and browser origins and reject non-loopback binds.
+- Add MCP HTTP initialize, tool-list, authorization, host, and origin tests.
+- Document the planned Cloudflare MCP Portal OAuth boundary and native Raspberry Pi systemd setup.
+- Keep live Garmin, Cloudflare Portal, and ChatGPT integrations explicitly marked unverified.
+
 ## 0.1.0-alpha.1
 
 - Local CLI and official RMCP stdio server with read-only Garmin Personal API authentication.

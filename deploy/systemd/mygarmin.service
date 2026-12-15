@@ -1,0 +1,34 @@
+[Unit]
+Description=MyGarmin private Garmin MCP server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=mygarmin
+Group=mygarmin
+Environment=HOME=/var/lib/mygarmin
+Environment=MYGARMIN_CONFIG=/var/lib/mygarmin/config.json
+Environment=MYGARMIN_API_KEY_FILE=/etc/mygarmin/secrets/garmin-personal-api.key
+Environment=MYGARMIN_HTTP_BEARER_TOKEN_FILE=/etc/mygarmin/secrets/http-origin-token
+EnvironmentFile=/etc/mygarmin/mygarmin.env
+ExecStart=/usr/local/bin/mygarmin serve --http --bind 127.0.0.1:8787
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/var/lib/mygarmin
+
+[Install]
+WantedBy=multi-user.target

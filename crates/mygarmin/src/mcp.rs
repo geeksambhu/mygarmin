@@ -17,13 +17,13 @@ use std::{env, sync::Arc};
 use tokio::sync::Mutex;
 
 #[derive(Debug, Clone)]
-struct MyGarmin {
+pub(crate) struct MyGarmin {
     tool_router: ToolRouter<Self>,
     client: Arc<Mutex<Option<Arc<Garmin>>>>,
 }
 
 impl MyGarmin {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             tool_router: Self::tool_router(),
             client: Arc::new(Mutex::new(None)),

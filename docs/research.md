@@ -8,8 +8,9 @@ Reviewed 2026-12-14. This is a dated snapshot; official API, protocol, and clien
 - [Garmin Personal API FAQ](https://developer.garmin.com/gc-developer-program/personal/personal-faq/) documents one-time API key display, expiry choices, OAuth access token behavior, and key revocation. The official token exchange path and Garmin Swagger operations are recorded in [Garmin API key setup](garmin-api-key.md) and [metric coverage](metrics.md).
 - [Garmin Personal Swagger](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/) lists operations for activities, daily summaries, sleep, HRV, steps, stress, Body Battery, heart rate, weight, hydration, fitness age, profile, and wellness activity. An operation in Swagger is not evidence that every device/account contains that metric.
 - [MCP transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) defines stdio and Streamable HTTP. [MCP authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) defines protected-resource metadata and OAuth requirements.
-- The [official Rust SDK](https://github.com/modelcontextprotocol/rust-sdk) `rmcp` is used for stdio protocol handling and typed tool dispatch. MyGarmin pins 3.14.0, released on 2026-12-14; its release commit has a valid GitHub signature, while the annotated release tag is unsigned. It requires Rust 1.88 or newer. The SDK publishes security advisories; fixes for the reviewed affected 3.x HTTP server and OAuth code are included after the affected ranges. MyGarmin has not enabled remote HTTP or OAuth, so those paths are not currently in use.
-- [OpenAI Apps SDK](https://developers.openai.com/apps-sdk/) and [remote MCP documentation](https://developers.openai.com/api/docs/mcp) describe remote HTTPS MCP connection requirements. MyGarmin currently has no remote endpoint and has not been connected or tested with ChatGPT.
+- The [official Rust SDK](https://github.com/modelcontextprotocol/rust-sdk) `rmcp` is used for typed stdio and Streamable HTTP protocol handling. MyGarmin pins 3.14.0, released on 2026-12-14; its release commit has a valid GitHub signature, while the annotated release tag is unsigned. It requires Rust 1.88 or newer. The HTTP transport is protected by a private origin bearer and strict host/origin checks; MyGarmin does not implement a user OAuth authorization server.
+- [OpenAI remote MCP documentation](https://developers.openai.com/api/docs/mcp) recommends OAuth and describes CIMD/DCR registration for server implementations. The [OpenAI authentication guide](https://developers.openai.com/plugins/build/auth) requires protected-resource and authorization metadata, PKCE, resource echo, and token validation for a direct OAuth resource server.
+- [Cloudflare MCP Portals](https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/mcp-portal/) provide a separate Managed OAuth layer for MCP clients and can attach configured static bearer credentials to upstream HTTP MCP services. [Cloudflare Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/) supports non-browser OAuth clients. Design decision: keep Garmin credentials local and use the Portal as the remote OAuth gateway, while requiring an independent origin bearer credential. This depends on an owner-only Access identity policy and has not been exercised with a live Portal/ChatGPT account.
 - [Agent Skills specification](https://agentskills.io/specification) defines the `SKILL.md` format. [skills.sh docs](https://skills.sh/docs) describe discovery and installation; an installable GitHub skill does not install a Rust executable or connect a remote MCP server.
 
 ## Existing alternatives
@@ -27,7 +28,7 @@ Competitor review is not a security audit of those repositories. No external cod
 ## Design decisions
 
 1. Authenticate to Garmin only through the documented Personal API key exchange. Never collect Garmin passwords, MFA codes, cookies, or browser sessions.
-2. Use the official `rmcp` SDK for local stdio MCP. HTTP remains disabled until an owner-only OAuth resource server, strict host/origin checks, and current ChatGPT compatibility are implemented and tested.
+2. Use the official `rmcp` SDK for local stdio and Streamable HTTP. Bind HTTP to loopback, require an origin bearer, and enforce exact Host/Origin allowlists. Remote use remains gated by owner-only Portal policy and live compatibility verification.
 3. Keep a fixed Garmin host and fixed documented endpoint paths; callers cannot choose arbitrary URLs. Disable redirects and cap response bodies.
 4. Retain Garmin's response fields for currently implemented operations, while adding explicit retrieval metadata and removing location/device-identifying fields from activity results.
 5. Do not persist health records in the preview. Add encrypted storage only with an explicit key lifecycle, deletion behavior, and reviewed cryptographic library.
@@ -39,7 +40,7 @@ The direct dependencies and code-generation/build-script review are in [dependen
 
 ## Gaps to close before production use
 
-- Implement and independently test Streamable HTTP plus owner-only OAuth authorization.
+- Verify a live Cloudflare Portal owner policy, tunnel route, and ChatGPT OAuth connection before claiming remote deployment support.
 - Extend Garmin mock-server coverage for expiry/retry and remaining endpoint mappings; current tests cover key exchange and the implemented metric paths.
 - Expand capability coverage only from the current official Swagger, with account/device availability distinguished from unsupported operations.
 - Complete live Garmin verification privately and ChatGPT client compatibility testing before claiming those integrations work.

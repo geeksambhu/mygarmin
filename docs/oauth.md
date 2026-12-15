@@ -1,12 +1,13 @@
-# Remote OAuth status
+# Remote authorization
 
-Remote Streamable HTTP and OAuth are **not implemented** in this preview. The executable supports MCP over local stdio only. Do not expose it through a reverse proxy, Cloudflare Tunnel, or public listener.
+MyGarmin HTTP uses a private, per-installation origin bearer credential. It does not implement an OAuth authorization server or accept ChatGPT OAuth tokens directly. The planned remote deployment uses Cloudflare MCP Portal Managed OAuth for the assistant-to-Portal relationship, plus a distinct fixed bearer secret for Portal-to-Pi requests.
 
-A future remote server must keep these relationships separate:
+1. Garmin Personal API key authenticates MyGarmin to Garmin.
+2. Cloudflare Managed OAuth and an owner-only Access identity policy authorize the person and ChatGPT client to the Portal.
+3. The Portal sends its configured origin bearer credential to this MyGarmin installation.
 
-1. MyGarmin authenticates to Garmin with the user's Personal API key and exchanges it for a short-lived Garmin access token.
-2. ChatGPT or another MCP client authenticates to MyGarmin through an OAuth authorization flow that grants access to the configured owner installation.
+The Garmin key and Garmin access token are never returned to Cloudflare's MCP client or exposed as tools. The origin credential is not a user token and is only valid for the private upstream MCP route. If the Portal or its authorization policy is unavailable, remote assistant access is unavailable; local stdio remains separate.
 
-The remote implementation must follow the current MCP authorization specification, including protected-resource metadata, authorization code with PKCE S256, resource and audience validation, exact redirect URIs, short-lived access tokens, revocation, explicit owner consent, and strict host/origin validation. It must never pass Garmin credentials to the MCP client or use an unauthenticated fallback.
+The HTTP service is not ready for public exposure until an operator provisions a high-entropy secret, sets exact allowed hostnames, keeps the process loopback-bound, configures TLS and owner-only Cloudflare policy, and verifies the actual client flow. The current server returns a bearer challenge on `/mcp`; that is for the trusted upstream Portal credential, not the user OAuth flow. No live ChatGPT/Cloudflare compatibility test has been performed.
 
-No OAuth provider, client registration, owner allowlist, discovery endpoint, or token validation is configured here. See [ChatGPT connection status](chatgpt.md) and the [security model](security.md).
+References: [MCP authorization specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization), [OpenAI remote MCP auth](https://developers.openai.com/plugins/build/auth), [Cloudflare MCP Portals](https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/mcp-portal/).

@@ -1,9 +1,16 @@
 # ChatGPT connection
 
-This preview does **not** implement remote Streamable HTTP or OAuth. Do not expose it with a tunnel or public reverse proxy. Use local stdio only in clients that support local MCP.
+ChatGPT connects to a remote MCP endpoint over HTTPS. MyGarmin's recommended personal deployment uses a Cloudflare MCP Portal as that endpoint. The Portal uses Cloudflare Managed OAuth and an Access policy limited to the owner's identity; it then sends a separate static bearer credential to the MyGarmin origin over Cloudflare Tunnel. MyGarmin does not implement an OAuth authorization server itself.
 
-Current OpenAI documentation says remote MCP connections use an HTTPS `/mcp` endpoint. Private health data must be authenticated; ChatGPT expects MCP OAuth 2.1 authorization with PKCE S256, protected resource metadata, issuer/resource/audience checks, short-lived tokens, and an authorization server that supports an eligible client registration method. A home installation must authorize only its owner. The Garmin key authenticates this server to Garmin; a separate OAuth token authorizes ChatGPT to the server. Never forward the Garmin key/token.
+## Connect
 
-See [OpenAI MCP authentication](https://developers.openai.com/apps-sdk/build/auth) and [MCP quickstart](https://developers.openai.com/apps-sdk/quickstart) for the current custom MCP connection flow and client/workspace constraints. ChatGPT availability depends on account, plan, workspace policy, and client surface; follow the connection UI currently available to your account. A skills.sh install does not create a ChatGPT app.
+1. Complete the Pi setup and the [Cloudflare Portal configuration](cloudflare-tunnel.md).
+2. Confirm the public Portal URL serves the Portal's MCP endpoint at `/mcp`, requires OAuth, and rejects identities outside the owner-only policy.
+3. In the ChatGPT app or developer settings, add a custom remote MCP server using the Portal HTTPS `/mcp` URL. Complete the OAuth browser flow when ChatGPT prompts.
+4. Check that the connected tool list contains the MyGarmin tools. Ask for connection status first, then a small date-bounded query. Inspect output before relying on it.
 
-Remote OAuth is a release blocker for internet-facing deployment. No ChatGPT connection has been tested.
+The Garmin API key authenticates MyGarmin to Garmin and never goes to ChatGPT. The Portal origin credential authenticates Cloudflare to this one MyGarmin instance and is never a tool argument. Garmin data returned by tools becomes available to ChatGPT under the account's own data-handling policy.
+
+OpenAI's current MCP documentation describes OAuth authorization-code with PKCE and supports CIMD and dynamic client registration for servers implementing OAuth. In this design, Cloudflare provides the remote client OAuth layer. ChatGPT availability and custom connector controls can vary by account, plan, workspace policy, and client. Verify the current UI and eligibility in the account being used. Installing the Agent Skill does not install or connect a ChatGPT app.
+
+No live ChatGPT/Cloudflare connection has been tested yet. See [OpenAI MCP authentication](https://developers.openai.com/plugins/build/auth) and the [Cloudflare guide](cloudflare-tunnel.md).

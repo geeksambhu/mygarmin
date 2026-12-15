@@ -1,10 +1,10 @@
 # mygarmin
 
-**Your Garmin data. Your infrastructure. Your assistant.**
+**Your Garmin data, accessible to your AI assistant.**
 
 Privacy-first Garmin Connect Personal API client, MCP stdio server, CLI, and Agent Skill. MIT licensed. Independent project; not affiliated with or endorsed by Garmin.
 
-> Early preview: this build supports local stdio MCP and a limited documented Garmin read surface. Remote Streamable HTTP/OAuth, historical storage, broad metric coverage, and live Garmin verification remain incomplete. Do not expose this process to the internet.
+> Early preview: this build supports local stdio MCP, an optional loopback Streamable HTTP endpoint, and a limited documented Garmin read surface. It does not implement its own end-user OAuth. A remote deployment must use the documented Cloudflare MCP Portal owner policy plus a separate origin credential, and has not yet been verified against a live ChatGPT account.
 
 ## What works today
 
@@ -20,7 +20,7 @@ Privacy-first Garmin Connect Personal API client, MCP stdio server, CLI, and Age
 Install Rust 2024 toolchain, then:
 
 ```sh
-cargo install --git https://github.com/geeksambhu/mygarmin --tag v0.1.0-alpha.1 --locked mygarmin
+cargo install --git https://github.com/geeksambhu/mygarmin --tag v0.1.0-alpha.2 --locked mygarmin
 mygarmin init
 mygarmin doctor
 mygarmin today --json
@@ -36,7 +36,7 @@ cargo run -p mygarmin -- demo
 
 ## MCP clients
 
-Run `mygarmin serve --stdio` from an MCP-compatible client. See [Codex](docs/codex.md) and [Claude](docs/claude.md). The local server does not open a port. `mygarmin serve --http` is disabled until owner-only OAuth is implemented.
+Run `mygarmin serve --stdio` from an MCP-compatible client. See [Codex](docs/codex.md) and [Claude](docs/claude.md). For a secured self-hosted remote setup, `mygarmin serve --http` binds to loopback and requires an origin secret; see the [Cloudflare design and current verification status](docs/cloudflare-tunnel.md). Do not expose the origin listener directly.
 
 Tools: `get_connection_status`, `get_capabilities`, `get_daily_summary`, `get_sleep`, `get_activities`, `get_activity`, `get_activity_workouts`, and `get_health_metrics`.
 
@@ -54,11 +54,12 @@ The skill does not install the Rust executable or connect an MCP server. See [sk
 
 ```mermaid
 flowchart LR
-  A[ChatGPT, Claude, Codex] -->|local stdio MCP| B[mygarmin]
-  C[CLI] --> B
-  B -->|Personal API key exchange| D[Garmin OAuth access token]
-  B -->|Bearer token, read only| E[Garmin Connect Personal API]
-  F[Agent Skill] -. setup and query guidance .-> A
+  A[Claude, Codex, local MCP clients] -->|local stdio MCP| B[mygarmin]
+  C[ChatGPT] -->|managed OAuth and owner policy| F[Cloudflare MCP Portal]
+  F -->|origin bearer via Tunnel| B
+  D[CLI] --> B
+  B -->|Personal API key exchange, read-only requests| E[Garmin Connect Personal API]
+  G[Agent Skill] -. setup and query guidance .-> A
 ```
 
 The key authenticates the local server to Garmin. It is never an MCP tool argument. The assistant receives returned Garmin data, which then falls under that assistant's data-handling policies.
@@ -73,7 +74,7 @@ Measurement values remain in Garmin's units; the selected display-unit preferenc
 
 - Local read-only design, default stdio transport, no telemetry, no persisted health records.
 - On macOS and Windows, `mygarmin auth login` stores the key in the OS credential store. On headless Linux, provide a `MYGARMIN_API_KEY_FILE` file readable only by the service account (mode `0600`).
-- Remote HTTP is intentionally disabled until an OAuth 2.1 provider can enforce owner-only authorization, audience/resource binding, PKCE, and token validation.
+- Remote HTTP has a separate origin bearer check. It is intended to sit behind Cloudflare MCP Portal Managed OAuth and an owner-only Access policy; do not expose the MyGarmin origin directly. This external authorization topology remains unverified live.
 - The Garmin Personal API is for an individual's own data, not a hosted multi-user commercial service. This server is not Garmin-certified.
 - GPS, route and location fields are recursively stripped from ordinary activity responses. Precise location access is not implemented.
 
