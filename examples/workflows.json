@@ -1,35 +1,96 @@
 {
   "synthetic": true,
+  "note": "Every expected_response below is illustrative synthetic output, not Garmin account data. Tool availability depends on the account, device, and synchronized fields.",
   "scenarios": [
     {
       "question": "How did I sleep last night?",
       "calls": [{"name":"get_sleep","arguments":{"date":"2026-06-17"}}],
-      "expected": {"demo":true,"source":"synthetic demonstration data","data":{"demo":true,"sleepDurationSeconds":27900,"sleepScore":82,"source":"synthetic demo data"}}
+      "expected_response": {"demo":true,"source":"synthetic demonstration data","summary":"The synthetic fixture reports 7 h 45 min of sleep and a Garmin sleep score of 82. The record date is the date Garmin assigns to the sleep, often the wake date."}
     },
     {
-      "question": "Show today's Garmin stats.",
-      "calls": [{"name":"get_daily_summary","arguments":{"date":"2026-06-17"}}],
-      "expected": {"demo":true,"source":"synthetic demonstration data","data":{"demo":true,"steps":8421,"restingHeartRateBpm":54,"source":"synthetic demo data"}}
-    },
-    {
-      "question": "Analyze my recent run.",
-      "calls": [{"name":"get_activities","arguments":{"days":7}},{"name":"get_activity","arguments":{"activity_id":"9001001"}}],
-      "expected": {"demo":true,"source":"synthetic demonstration data","data":{"demo":true,"activityType":"running","distanceMeters":5000,"durationSeconds":1530,"source":"synthetic demo data"}}
-    },
-    {
-      "question": "What Garmin measurements are available?",
-      "calls": [{"name":"get_capabilities","arguments":{}}],
-      "expected": {"demo":true,"provider":"Garmin Connect Personal API","read_only":true,"implemented":["daily summary","sleep","activity search","activity details","activity workout segments","steps range","stress range","hydration range","daily HRV summaries","Body Battery daily reports","daily heart rate","heart-rate zones","weight range summaries","fitness age"]}
-    },
-    {
-      "question": "Compare my HRV with my recent history.",
+      "question": "Compare my HRV with my previous 28-day baseline.",
       "calls": [{"name":"get_health_metrics","arguments":{"metric":"hrv","days":28,"date":"2026-06-17"}}],
-      "expected": {"demo":true,"classification":"Synthetic demonstration data; not a Garmin API response","data":{"demo":true,"metric":"hrv","source":"synthetic demo data"}}
+      "expected_response": {"demo":true,"source":"synthetic demonstration data","limitation":"The demo HRV fixture contains no individual measurements, so it cannot demonstrate a baseline comparison. With real data, compare only returned observations and report missing days; do not infer an official Garmin score."}
     },
     {
-      "question": "Show my Garmin workout segments for this activity.",
-      "calls": [{"name":"get_activity_workouts","arguments":{"activity_id":"9001001"}}],
-      "expected": {"demo":true,"classification":"Synthetic demonstration data; not a Garmin API response","data":{"demo":true,"metric":"activity_workouts","source":"synthetic demo data"}}
+      "question": "Show me today's Garmin stats.",
+      "calls": [{"name":"get_daily_summary","arguments":{"date":"2026-06-17"}}],
+      "expected_response": {"demo":true,"source":"synthetic demonstration data","summary":"Synthetic example: 8,421 steps, 6.23 km movement distance, 487 active kcal, 54 bpm resting heart rate, stress average 27, and Body Battery charged 61/drained 38."}
+    },
+    {
+      "question": "How has my resting heart rate changed over three months?",
+      "calls": [{"name":"get_trends","arguments":{"metric":"resting_heart_rate","days":90,"end_date":"2026-06-17"}}],
+      "expected_response": {"demo":true,"source":"synthetic demonstration data","summary":"Report the observed 90-day mean, range, coverage, and first-half versus second-half change from the tool. The Garmin restingValue field may contain the absolute minimum when a resting value is unavailable."}
+    },
+    {
+      "question": "Analyze my last treadmill run.",
+      "calls": [{"name":"get_activities","arguments":{"days":90,"activity_type":"running"}},{"name":"get_activity","arguments":{"activity_id":"9001001"}}],
+      "expected_response": {"demo":true,"source":"synthetic demonstration data","summary":"The fixture contains one 5 km, 25 min 30 sec run with average heart rate 148 bpm. It does not label that activity as a treadmill run, so do not claim that it was indoors."}
+    },
+    {
+      "question": "Compare my last five outdoor runs.",
+      "calls": [{"name":"get_activities","arguments":{"days":90,"limit":100,"activity_type":"running"}}],
+      "expected_response": {"demo":true,"source":"synthetic demonstration data","limitation":"Only one synthetic run is present. Compare only activities returned by Garmin and identified as outdoor runs; do not invent four more activities."}
+    },
+    {
+      "question": "Am I running faster at the same heart rate?",
+      "calls": [{"name":"get_activities","arguments":{"days":90,"limit":100,"activity_type":"running"}},{"name":"get_activity","arguments":{"activity_id":"9001001"}}],
+      "expected_response": {"demo":true,"source":"synthetic demonstration data","limitation":"The example provides one run summary, not comparable runs or independent activity time-series streams. A same-heart-rate pace trend cannot be established from this fixture."}
+    },
+    {
+      "question": "How many kilometers did I run this week?",
+      "calls": [{"name":"get_activities","arguments":{"days":7,"limit":100,"activity_type":"running"}}],
+      "expected_response": {"demo":true,"source":"synthetic demonstration data","summary":"Sum the distances of the returned running activities for the requested local-calendar week, convert meters to kilometers, and state the activity count. The demo's single 5 km run is illustrative only."}
+    },
+    {
+      "question": "How much time did I spend in each heart-rate zone?",
+      "calls": [{"name":"get_health_metrics","arguments":{"metric":"heart_rate_zones","date":"2026-06-17"}},{"name":"get_capabilities","arguments":{}}],
+      "expected_response": {"demo":true,"source":"synthetic demonstration data","limitation":"Configured zone boundaries can be available, but this integration does not claim per-activity time-in-zone totals. Do not calculate time in zones from thresholds alone."}
+    },
+    {
+      "question": "Summarize my strength training this month.",
+      "calls": [{"name":"get_activity_types","arguments":{}},{"name":"get_activities","arguments":{"days":30,"limit":100}}],
+      "expected_response": {"demo":true,"source":"synthetic demonstration data","limitation":"Use activity types returned by Garmin to identify strength sessions. Strength exercise sets, repetitions, and weights are not implemented by this Personal API integration; the demo has no strength session."}
+    },
+    {
+      "question": "Show my running cadence and vertical-ratio trends.",
+      "calls": [{"name":"get_activities","arguments":{"days":90,"limit":100,"activity_type":"running"}},{"name":"get_activity","arguments":{"activity_id":"9001001"}}],
+      "expected_response": {"demo":true,"source":"synthetic demonstration data","limitation":"The synthetic activity contains no cadence or vertical-ratio values. Report either metric only when Garmin returns it; activity time-series streams are not implemented."}
+    },
+    {
+      "question": "How has my VO2 max changed?",
+      "calls": [{"name":"get_health_metrics","arguments":{"metric":"vo2_max","days":90,"date":"2026-06-17"}}],
+      "expected_response": {"demo":true,"source":"synthetic demonstration data","limitation":"The demo returns a labeled placeholder, not VO2 max measurements. With real data, describe only the returned values and coverage."}
+    },
+    {
+      "question": "Give me a morning recovery briefing.",
+      "calls": [{"name":"get_sleep","arguments":{"date":"2026-06-17"}},{"name":"get_health_metrics","arguments":{"metric":"hrv","days":7,"date":"2026-06-17"}},{"name":"get_daily_summary","arguments":{"date":"2026-06-17"}}],
+      "expected_response": {"demo":true,"source":"synthetic demonstration data","summary":"Summarize available sleep, HRV, and daily observations with their dates and freshness. The demo's HRV fixture is a placeholder; no recovery score or training-readiness estimate is fabricated."}
+    },
+    {
+      "question": "Give me an evening training and recovery review.",
+      "calls": [{"name":"get_daily_summary","arguments":{"date":"2026-06-17"}},{"name":"get_activities","arguments":{"days":1}}],
+      "expected_response": {"demo":true,"source":"synthetic demonstration data","summary":"Summarize today's available movement and activity records. Note missing fields and avoid a training-load or medical conclusion."}
+    },
+    {
+      "question": "Summarize my marathon preparation over the last 12 weeks.",
+      "calls": [{"name":"get_activities","arguments":{"days":84,"limit":100,"activity_type":"running"}},{"name":"get_athlete_profile","arguments":{}}],
+      "expected_response": {"demo":true,"source":"synthetic demonstration data","limitation":"Summarize only returned running sessions and configured goals. The demo has one run and does not provide 12 weeks of training history or official training-load metrics."}
+    },
+    {
+      "question": "Compare my training load with my sleep consistency.",
+      "calls": [{"name":"get_health_metrics","arguments":{"metric":"sleep_summaries","days":28,"date":"2026-06-17"}},{"name":"get_capabilities","arguments":{}}],
+      "expected_response": {"demo":true,"source":"synthetic demonstration data","limitation":"Sleep summaries may be queried when present, but training load is unsupported by the reviewed Personal API. No load-versus-sleep relationship can be computed here."}
+    },
+    {
+      "question": "Show me what Garmin measurements are missing.",
+      "calls": [{"name":"get_capabilities","arguments":{}}],
+      "expected_response": {"demo":true,"source":"synthetic demonstration data","summary":"Distinguish unsupported API operations from fields a device or account did not record. Capabilities describe implementation coverage; they cannot prove which measurements are missing from a particular account without querying those metrics."}
+    },
+    {
+      "question": "Compare this week with last week across my daily stats.",
+      "calls": [{"name":"get_weekly_report","arguments":{"date":"2026-06-17"}}],
+      "expected_response": {"demo":true,"source":"synthetic demonstration data","current_period":{"start_date":"2026-06-11","end_date":"2026-06-17"},"previous_period":{"start_date":"2026-06-04","end_date":"2026-06-10"},"metrics":{"steps":{"current_mean":6600,"current_samples":7,"current_coverage":1.0,"previous_mean":8000,"previous_samples":7,"previous_coverage":1.0,"current_minus_previous":-1400}},"classification":"Synthetic illustration; locally derived from synthetic daily fields, not Garmin data."}
     }
   ]
 }
