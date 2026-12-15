@@ -52,7 +52,7 @@ Tools: `get_connection_status`, `get_capabilities`, `get_athlete_profile`, `get_
 Install the workflow instructions with:
 
 ```sh
-npx skills add geeksambhu/mygarmin --skill mygarmin
+npx skills add geeksambhu/mygarmin --skill garmin-connect
 ```
 
 The skill does not install the Rust executable or connect an MCP server. See [skills guide](docs/skills.md).

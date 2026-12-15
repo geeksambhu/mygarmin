@@ -48,7 +48,7 @@ jobs:
       - name: Exercise protected Streamable HTTP with synthetic data
         run: python3 scripts/smoke_http.py target/debug/mygarmin
       - name: Validate Agent Skill
-        run: ruby scripts/validate_skill.rb skills/mygarmin
+        run: ruby scripts/validate_skill.rb skills/garmin-connect
       - name: Validate Docker Compose with synthetic secrets
         shell: bash
         run: |

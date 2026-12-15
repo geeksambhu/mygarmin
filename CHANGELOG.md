@@ -5,6 +5,7 @@
 - Replace static remote bearer authentication with Cloudflare Access Managed OAuth and strict signed owner assertion validation.
 - Add bounded Cloudflare JWKS retrieval, rotation handling, audience/issuer/time checks, and synthetic auth coverage.
 - Isolate Linux Garmin key files from desktop keyring dependencies and harden versioned Raspberry Pi installation.
+- Publish the Agent Skill as `garmin-connect` and verify clean CLI installation instructions.
 - Update Cloudflare, ChatGPT, privacy, and deployment documentation for the direct Access OAuth flow.
 - Live Garmin, Cloudflare OAuth, and ChatGPT sign-in remain unverified; see [deployment limitations](docs/cloudflare-tunnel.md).
 

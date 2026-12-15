@@ -29,7 +29,7 @@ Reviewed 2026-12-15. This is a dated snapshot; official API, protocol, and clien
 | [tamcore/mygarmin](https://github.com/tamcore/mygarmin) | Multi-transport Go implementation | Avoid undocumented Connect endpoints and account-password/session authentication; use Garmin's documented Personal API only. |
 | [Garmin Connect Personal API Python client](https://github.com/garmin/connect-personal-api-python) | Official Apache-2.0 Python client/CLI with key-file and environment setup, direct endpoint commands, and maintained endpoint wrappers | Rust distribution, MCP tool schemas and assistant workflow guidance; use its operation map as a cross-check, not copied code. |
 
-Competitor review is not a security audit of those repositories. No external code is copied into this project. A clean temporary install of alpha7 succeeded with the reviewed `skills` CLI v1.11.0. A separate genuine telemetry-enabled clean install also succeeded, but `skills find mygarmin --owner geeksambhu` still returns no listing. The skills.sh docs state that listings are based on anonymous CLI install telemetry and provide no separate submission form; directory listing remains unverified.
+Competitor review is not a security audit of those repositories. No external code is copied into this project. The `skills` CLI v1.11.0 was checked against `vercel-labs/skills` and used with telemetry disabled to install `garmin-connect` from the public GitHub repository into a clean temporary Codex project. This verifies repository discovery and installation, not a skills.sh listing or count. The current skills.sh docs describe anonymous install telemetry and do not document a separate submission form; catalog listing remains unverified.
 
 ## Design decisions
 
