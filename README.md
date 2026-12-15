@@ -84,7 +84,7 @@ Measurement values remain in Garmin's units; the selected display-unit preferenc
 
 Read [security model](docs/security.md), [privacy](docs/privacy.md), and [known limitations](docs/troubleshooting.md).
 
-The measured local binary size and startup baseline are in [performance notes](docs/performance.md). Raspberry Pi and server memory benchmarks are not yet available.
+Measured binary size, startup, and Raspberry Pi 4 idle-server memory are recorded in [performance notes](docs/performance.md). The Pi benchmark used synthetic credentials and no Garmin requests.
 
 ## Development
 
