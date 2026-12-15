@@ -12,11 +12,11 @@ Coverage describes this code, not what any account or device records. The Garmin
 | Steps | `GET /usersummary-service/stats/steps/daily/{startDate}/{endDate}` | Implemented, Garmin documents a maximum 28-day range. |
 | Stress | `GET /usersummary-service/stats/stress/daily/{startDate}/{endDate}` | Implemented, Garmin documents a maximum 28-day range. |
 | Hydration | `GET /usersummary-service/stats/hydration/daily/{startDate}/{endDate}` | Implemented, Garmin documents a maximum 31-day range. |
-| HRV daily summaries | `GET /hrv-service/hrv/daily/{fromDate}/{toDate}` | Implemented for up to 90 days per request; fields depend on account/device. |
+| HRV chart/readings and daily summaries | `GET /hrv-service/hrv/{calendarDate}` and `GET /hrv-service/hrv/daily/{fromDate}/{toDate}` | Implemented; a one-day query uses the chart/readings operation, while multi-day requests use daily summaries and are locally capped at 90 days. Fields depend on account/device. |
 | Body Battery | `GET /wellness-service/wellness/bodyBattery/reports/daily` | Implemented, Garmin documents a maximum 31-day range. |
 | Daily heart rate | `GET /wellness-service/wellness/dailyHeartRate` | Implemented for one calendar date. |
 | Heart-rate zones | `GET /biometric-service/heartRateZones/v2` | Implemented with `generateDefaults=false`; only configured zones are returned. |
-| Weight | `GET /weight-service/weight/range/{startDate}/{endDate}` | Implemented with `includeAll=false`, returning daily latest entries/range summary when available. |
+| Weight measurements | `GET /weight-service/weight/range/{startDate}/{endDate}` | Implemented with `includeAll=true` to request all recorded entries in the bounded date range; returned fields depend on account/device. |
 | Fitness age | `GET /fitnessage-service/fitnessage/v2/{calendarDate}` | Implemented with `fullHistoryScan=false`, limiting the scan to Garmin's recent-history behavior. |
 | VO2 max history | `GET /metrics-service/metrics/maxmet/daily/{startDate}/{endDate}` | Implemented for up to 90 calendar days per request (local safety cap). |
 | SpO2 acclimation summary | `GET /wellness-service/wellness/daily/spo2acclimation/{calendarDate}` | Implemented for one date; availability depends on device/account. |

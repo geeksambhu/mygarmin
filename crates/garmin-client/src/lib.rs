@@ -390,9 +390,13 @@ pub async fn endpoint(
                         .await
                 }
                 "hrv" => {
-                    client
-                        .get(&format!("/hrv-service/hrv/daily/{start}/{end}"), &[])
-                        .await
+                    if days == 1 {
+                        client.get(&format!("/hrv-service/hrv/{end}"), &[]).await
+                    } else {
+                        client
+                            .get(&format!("/hrv-service/hrv/daily/{start}/{end}"), &[])
+                            .await
+                    }
                 }
                 "body_battery" => {
                     client
@@ -406,7 +410,7 @@ pub async fn endpoint(
                     client
                         .get(
                             &format!("/weight-service/weight/range/{start}/{end}"),
-                            &[("includeAll", "false")],
+                            &[("includeAll", "true")],
                         )
                         .await
                 }
@@ -857,8 +861,9 @@ mod tests {
             "/usersummary-service/stats/stress/daily/2026-12-14/2026-12-15",
             "/usersummary-service/stats/hydration/daily/2026-11-15/2026-12-15",
             "/hrv-service/hrv/daily/2026-12-14/2026-12-15",
+            "/hrv-service/hrv/2026-12-15",
             "/wellness-service/wellness/bodyBattery/reports/daily?startDate=2026-12-14&endDate=2026-12-15",
-            "/weight-service/weight/range/2026-12-14/2026-12-15?includeAll=false",
+            "/weight-service/weight/range/2026-12-14/2026-12-15?includeAll=true",
             "/wellness-service/wellness/dailyHeartRate?date=2026-12-15",
             "/biometric-service/heartRateZones/v2?generateDefaults=false",
             "/fitnessage-service/fitnessage/v2/2026-12-15?fullHistoryScan=false",
@@ -928,6 +933,7 @@ mod tests {
             ("stress", 2, None),
             ("hydration", 31, None),
             ("hrv", 2, None),
+            ("hrv", 1, None),
             ("body_battery", 2, None),
             ("weight", 2, None),
             ("heart_rate", 1, None),
