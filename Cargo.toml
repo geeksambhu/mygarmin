@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/mygarmin"]
+members = ["crates/garmin-client", "crates/mygarmin"]
 resolver = "2"
 
 [workspace.package]

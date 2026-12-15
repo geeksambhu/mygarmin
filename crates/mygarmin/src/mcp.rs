@@ -1,9 +1,10 @@
-use crate::garmin::{menstrual_endpoint, parse_date};
+use crate::parse_date;
 use crate::{
-    AppError, Garmin, capabilities, current_date, demo_daily, endpoint, load_api_key, load_config,
+    AppError, Garmin, capabilities, current_date, demo_daily, load_api_key, load_config,
     redact_location_in_place,
 };
 use chrono::Utc;
+use garmin_client::{endpoint, menstrual_endpoint};
 use rmcp::schemars::JsonSchema;
 use rmcp::{
     ErrorData as McpError, ServerHandler, ServiceExt,
@@ -386,7 +387,7 @@ impl MyGarmin {
     }
 }
 
-fn mcp_error(error: AppError) -> McpError {
+fn mcp_error(error: impl std::fmt::Display) -> McpError {
     McpError::internal_error(error.to_string(), None)
 }
 
@@ -408,7 +409,8 @@ async fn tool_result(
             .ok_or_else(|| McpError::invalid_params("This tool has no demo fixture", None))?
     } else {
         let client = server.client().await.map_err(mcp_error)?;
-        let mut value = endpoint(&client, name, date, activity_id, days)
+        let query_date = date.map(str::to_owned).unwrap_or_else(current_date);
+        let mut value = endpoint(&client, name, &query_date, activity_id, days)
             .await
             .map_err(mcp_error)?;
         if name == "activity" || name == "activities" || name == "activity_workouts" {

@@ -1,6 +1,7 @@
-use chrono::Utc;
+use chrono::{NaiveDate, Utc};
 use chrono_tz::Tz;
 use clap::{Parser, Subcommand};
+use garmin_client::{GarminError, endpoint};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -10,10 +11,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-mod garmin;
 mod http;
 mod mcp;
-use garmin::{Garmin, endpoint, parse_date};
+pub(crate) use garmin_client::Garmin;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum AppError {
@@ -21,10 +21,10 @@ pub(crate) enum AppError {
     Message(String),
     #[error("file operation failed: {0}")]
     Io(#[from] io::Error),
-    #[error("Garmin request failed: {0}")]
-    Request(#[from] reqwest::Error),
     #[error("invalid JSON response from Garmin")]
     Json(#[from] serde_json::Error),
+    #[error("Garmin client failed: {0}")]
+    Garmin(#[from] GarminError),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -69,6 +69,13 @@ pub(crate) fn current_date() -> String {
         .map(|timezone| Utc::now().with_timezone(&timezone).date_naive())
         .unwrap_or_else(|| Utc::now().date_naive())
         .to_string()
+}
+
+pub(crate) fn parse_date(value: Option<String>) -> Result<String, AppError> {
+    let date = value.unwrap_or_else(current_date);
+    NaiveDate::parse_from_str(&date, "%Y-%m-%d")
+        .map_err(|_| AppError::Message("Date must use YYYY-MM-DD.".into()))?;
+    Ok(date)
 }
 
 pub(crate) fn load_config() -> Result<Config, AppError> {
@@ -541,7 +548,8 @@ async fn print_query(
 ) -> Result<(), AppError> {
     let config = load_config()?;
     let client = Garmin::new(load_api_key()?)?;
-    let mut data = endpoint(&client, name, date.as_deref(), id.as_deref(), days).await?;
+    let query_date = date.clone().unwrap_or_else(current_date);
+    let mut data = endpoint(&client, name, &query_date, id.as_deref(), days).await?;
     if name == "activity" || name == "activities" {
         redact_location_in_place(&mut data);
     }

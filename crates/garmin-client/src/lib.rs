@@ -1,10 +1,21 @@
-use crate::{AppError, current_date};
 use chrono::NaiveDate;
 use reqwest::{Client, StatusCode, header};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, Semaphore};
+
+#[derive(Debug, thiserror::Error)]
+pub enum GarminError {
+    #[error("{0}")]
+    Message(String),
+    #[error("Garmin request failed: {0}")]
+    Request(#[from] reqwest::Error),
+    #[error("invalid JSON response from Garmin")]
+    Json(#[from] serde_json::Error),
+}
+
+type AppError = GarminError;
 
 const API: &str = "https://personal.connectapi.garmin.com";
 const TOKEN_URL: &str = "https://personal.connectapi.garmin.com/personalapitoken-service/personal-api/personal-api-key/token";
@@ -15,7 +26,7 @@ struct AuthState {
     expires_at: Option<Instant>,
 }
 
-pub(crate) struct Garmin {
+pub struct Garmin {
     client: Client,
     key: SecretString,
     api_base: String,
@@ -34,7 +45,7 @@ impl std::fmt::Debug for Garmin {
 }
 
 impl Garmin {
-    pub(crate) fn new(key: SecretString) -> Result<Self, AppError> {
+    pub fn new(key: SecretString) -> Result<Self, GarminError> {
         Self::with_urls(key, API.to_owned(), TOKEN_URL.to_owned())
     }
 
@@ -94,7 +105,7 @@ impl Garmin {
         Ok(token)
     }
 
-    pub(crate) async fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, AppError> {
+    pub async fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, GarminError> {
         let _permit = self
             .request_permits
             .acquire()
@@ -218,21 +229,14 @@ fn api_message(status: StatusCode) -> String {
     }
 }
 
-pub(crate) fn parse_date(value: Option<String>) -> Result<String, AppError> {
-    let date = value.unwrap_or_else(current_date);
-    NaiveDate::parse_from_str(&date, "%Y-%m-%d")
-        .map_err(|_| AppError::Message("Date must use YYYY-MM-DD.".into()))?;
-    Ok(date)
-}
-
-pub(crate) async fn endpoint(
+pub async fn endpoint(
     client: &Garmin,
     name: &str,
-    date: Option<&str>,
+    date: &str,
     activity_id: Option<&str>,
     days: u16,
-) -> Result<Value, AppError> {
-    let today = date.map(str::to_owned).unwrap_or_else(current_date);
+) -> Result<Value, GarminError> {
+    let today = date.to_owned();
     match name {
         "daily_summary" => {
             client
@@ -441,12 +445,12 @@ pub(crate) async fn endpoint(
     }
 }
 
-pub(crate) async fn menstrual_endpoint(
+pub async fn menstrual_endpoint(
     client: &Garmin,
     view: &str,
     calendar_date: &str,
     today_date: Option<&str>,
-) -> Result<Value, AppError> {
+) -> Result<Value, GarminError> {
     NaiveDate::parse_from_str(calendar_date, "%Y-%m-%d")
         .map_err(|_| AppError::Message("Date must use YYYY-MM-DD.".into()))?;
     match view {
@@ -816,7 +820,7 @@ mod tests {
             ("food_logs", 1, None),
             ("activity_types", 1, None),
         ] {
-            endpoint(&client, metric, Some(date), activity_id, days)
+            endpoint(&client, metric, date, activity_id, days)
                 .await
                 .unwrap();
         }
@@ -826,14 +830,10 @@ mod tests {
         menstrual_endpoint(&client, "day_view", date, Some(date))
             .await
             .unwrap();
-        endpoint(&client, "activity_workouts", None, Some("9001001"), 1)
+        endpoint(&client, "activity_workouts", date, Some("9001001"), 1)
             .await
             .unwrap();
-        assert!(
-            endpoint(&client, "steps", Some(date), None, 29)
-                .await
-                .is_err()
-        );
+        assert!(endpoint(&client, "steps", date, None, 29).await.is_err());
         server.await.unwrap();
     }
 }

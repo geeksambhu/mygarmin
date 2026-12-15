@@ -13,10 +13,10 @@ name = "mygarmin"
 path = "src/main.rs"
 
 [dependencies]
+garmin-client = { path = "../garmin-client" }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 chrono.workspace = true
 clap.workspace = true
-reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
@@ -32,3 +32,6 @@ tokio-util = { version = "=0.7.20", features = ["rt"] }
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[dev-dependencies]
+reqwest.workspace = true

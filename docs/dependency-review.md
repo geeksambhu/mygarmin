@@ -1,6 +1,6 @@
 # Dependency review
 
-Reviewed 2026-12-15 against the locked versions in `Cargo.lock`. Packages are obtained only from crates.io through Cargo's checksum-verified registry. No Git or path dependencies are used.
+Reviewed 2026-12-15 against the locked versions in `Cargo.lock`. Third-party crates are obtained from crates.io through Cargo's checksum-verified registry. The only path dependency is the first-party `garmin-client` workspace crate used by the `mygarmin` application; there are no Git dependencies.
 
 ## Direct dependencies
 
