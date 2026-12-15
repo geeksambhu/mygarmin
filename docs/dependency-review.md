@@ -1,12 +1,12 @@
 # Dependency review
 
-Reviewed 2026-12-14 against the locked versions in `Cargo.lock`. Packages are obtained only from crates.io through Cargo's checksum-verified registry. No Git dependencies, build-time downloads, external binaries, or JavaScript/Python runtime are used.
+Reviewed 2026-12-15 against the locked versions in `Cargo.lock`. Packages are obtained only from crates.io through Cargo's checksum-verified registry. No Git or path dependencies are used.
 
 ## Direct dependencies
 
 | Crate | Locked version | Source and purpose | Review |
 |---|---:|---|---|
-| `rmcp` | 3.14.0 | [Official MCP Rust SDK](https://github.com/modelcontextprotocol/rust-sdk); protocol server and stdio transport | Apache-2.0; exact pin to the latest official release checked on 2026-12-14. The release commit has a valid GitHub signature; its annotated tag is unsigned. `server`, `macros`, `transport-io`, and `base64` are explicitly enabled. Tool schemas are typed. The published SDK advisories reviewed on 2026-12-14 affect earlier ranges; this version is newer than the stated fixes. Its build script can configure Git hooks only when a workspace `.githooks` directory exists; this repository does not contain one. |
+| `rmcp` | 3.14.0 | [Official MCP Rust SDK](https://github.com/modelcontextprotocol/rust-sdk); protocol server, stdio, and Streamable HTTP transports | Apache-2.0; exact pin to the official release checked on 2026-12-14. The release commit has a valid GitHub signature; its annotated tag is unsigned. `server`, `macros`, `transport-io`, `transport-streamable-http-server`, and `base64` are explicitly enabled. Tool schemas are typed. The published SDK advisories reviewed on 2026-12-14 affect earlier ranges; this version is newer than the stated fixes. Its build script can configure Git hooks only when a workspace `.githooks` directory exists; this repository does not contain one. |
 | `tokio` | 1.54.2 | [Tokio](https://github.com/tokio-rs/tokio); async runtime and synchronization | MIT; foundational, actively maintained project. Only runtime features needed by `rmcp` and async HTTP are enabled. |
 | `reqwest` | 0.12.28 | [seanmonstar/reqwest](https://github.com/seanmonstar/reqwest); fixed-host Garmin HTTPS client | MIT OR Apache-2.0; rustls TLS only, redirects disabled, bounded response bodies. No native TLS backend. |
 | `serde` | 1.0.230 | [serde-rs/serde](https://github.com/serde-rs/serde); typed serialization | MIT OR Apache-2.0; derive feature required for config and API models. |
@@ -27,11 +27,12 @@ The dependency graph contains procedural macros from Serde, Clap, Schemars, `thi
 
 ## Security review status
 
-- `cargo tree --workspace --locked -e build` was inspected after adding HTTP transport. There are no build dependencies or package build scripts in the resolved graph. `cargo tree --workspace --locked --edges no-dev` shows the new HTTP graph (`axum`, `axum-core`, `matchit`, `mime`, `httpdate`, `serde_path_to_error`, `sse-stream`, and `tokio-stream`) with crates.io registry sources pinned by `Cargo.lock`; there are no Git or path dependencies.
+- `cargo metadata --locked` and `cargo tree --workspace --locked -e build` were inspected after adding HTTP transport. `Cargo.lock` has no Git/path source entries. The application declares no custom `build-dependencies`; registry crates do have expected build scripts. A source scan of every `custom-build` target in the resolved metadata found no network clients, downloaders, or arbitrary outbound fetches. The inspected scripts perform compiler/target probes, CPU feature detection, embedded data generation, or vendored crypto compilation. RMCP's optional Git hook setup runs only when a `.githooks` directory exists; this repository has none. `cargo metadata` fetched missing registry source archives but did not execute their code. This source review cannot prove that packages are harmless.
 - RMCP's public security advisory page was reviewed on 2026-12-14. The locked version is outside the disclosed affected ranges reviewed. No RustSec audit has been run for the full graph.
 - This source/manifest/lockfile review and successful compilation are not proof that any dependency is free of malicious code or future vulnerabilities. Do not use `cargo update` casually; review lockfile changes, source diffs, advisories, licenses, build scripts, and the resulting graph.
 - CI does not install `cargo-audit`, `cargo-deny`, or other executable crates. Dependabot is configured to surface vulnerable Cargo dependencies and GitHub Actions updates. A RustSec audit has not been run; never report one as passed without recording the tool version and output.
 - Release CI emits an SPDX 2.3 inventory directly from `Cargo.lock` with the standard Python library and creates GitHub artifact provenance/SBOM attestations using the official, SHA-pinned `actions/attest` action. The SBOM carries registry checksums but leaves third-party license declarations as `NOASSERTION`; verify license data separately before redistribution or license claims.
+- GitHub Actions dependencies are pinned to reviewed commit SHAs. The current release workflow uses the official `actions/checkout` v7.0.1, `actions/setup-python` v7.1.0, and `actions/attest` v4.2.2 commits; the upstream commits have verified GitHub signatures.
 - No known August 2026 Rust package compromise indicators (`arrayref` 0.3.10, `internment` 0.8.7, `append-only-vec` 0.1.9, or `proc-macro1`) are present in the locked graph reviewed for this build. This is a point-in-time check, not a guarantee against unknown or future malicious releases.
 - Never paste an API key into build, test, or diagnostic commands.
 
