@@ -11,8 +11,10 @@ Build and run the same loopback-only HTTP MCP server using Docker Compose on Lin
 5. Build and start the service:
 
 ```sh
-docker compose --env-file .env up -d --build
+docker compose --env-file .env up -d
 ```
+
+Compose pulls the published release image by default. To build from the checked-out source instead, use `docker compose --env-file .env up -d --build`.
 
 6. Confirm the origin listener is available only on loopback at `127.0.0.1:18787`. `/readyz` returns unavailable until the config and Garmin key are valid. A configured Cloudflare Tunnel can route to `http://127.0.0.1:18787`; follow the [Cloudflare guide](cloudflare-tunnel.md) and keep the owner-only OAuth gateway in front.
 
