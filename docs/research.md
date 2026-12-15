@@ -1,6 +1,6 @@
 # Research notes
 
-Reviewed 2026-12-14. This is a dated snapshot; official API, protocol, and client requirements can change.
+Reviewed 2026-12-15. This is a dated snapshot; official API, protocol, and client requirements can change.
 
 ## Primary documentation
 
@@ -10,7 +10,7 @@ Reviewed 2026-12-14. This is a dated snapshot; official API, protocol, and clien
 - [MCP transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) defines stdio and Streamable HTTP. [MCP authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) defines protected-resource metadata and OAuth requirements.
 - The [official Rust SDK](https://github.com/modelcontextprotocol/rust-sdk) `rmcp` is used for typed stdio and Streamable HTTP protocol handling. MyGarmin pins 3.14.0, released on 2026-12-14; its release commit has a valid GitHub signature, while the annotated release tag is unsigned. It requires Rust 1.88 or newer. The HTTP transport is protected by a private origin bearer and strict host/origin checks; MyGarmin does not implement a user OAuth authorization server.
 - [OpenAI remote MCP documentation](https://developers.openai.com/api/docs/mcp) recommends OAuth and describes CIMD/DCR registration for server implementations. The [OpenAI authentication guide](https://developers.openai.com/plugins/build/auth) requires protected-resource and authorization metadata, PKCE, resource echo, and token validation for a direct OAuth resource server.
-- [Cloudflare MCP Portals](https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/mcp-portal/) provide a separate Managed OAuth layer for MCP clients and can attach configured static bearer credentials to upstream HTTP MCP services. [Cloudflare Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/) supports non-browser OAuth clients. Design decision: keep Garmin credentials local and use the Portal as the remote OAuth gateway, while requiring an independent origin bearer credential. This depends on an owner-only Access identity policy and has not been exercised with a live Portal/ChatGPT account.
+- [Cloudflare MCP Portals](https://developers.cloudflare.com/cloudflare-one/access-controls/ai-controls/mcp-portals/) provide a separate Managed OAuth layer for MCP clients and can reach private upstream MCP servers through Gateway when a private hostname or CIDR route is configured. [Cloudflare Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/) supports non-browser OAuth clients. Design decision: keep Garmin credentials local and use the Portal as the remote OAuth gateway, while requiring an independent origin bearer credential for a public upstream. This depends on an owner-only Access identity policy and has not been exercised with a live Portal/ChatGPT account.
 - [Agent Skills specification](https://agentskills.io/specification) defines the `SKILL.md` format. [skills.sh docs](https://skills.sh/docs) describe discovery and installation; an installable GitHub skill does not install a Rust executable or connect a remote MCP server.
 
 ## Existing alternatives
@@ -18,12 +18,13 @@ Reviewed 2026-12-14. This is a dated snapshot; official API, protocol, and clien
 | Alternative | Approach | Opportunity for MyGarmin |
 |---|---|---|
 | [JonasLaux/garmin-skill](https://github.com/JonasLaux/garmin-skill) | Agent Skill and helper tooling centered on Garmin Personal API | Provide a native Rust executable, formal MCP server, and explicit API-key boundary. |
+| [dsebastien/ai-skill-garmin](https://github.com/dsebastien/ai-skill-garmin) | MIT Agent Skill with a Bun helper using Garmin Connect mobile login and email/password/MFA configuration; includes sleep, HRV, readiness, activity, and weekly commands | Keep to Garmin's documented Personal API key exchange; do not collect passwords/MFA or rely on mobile authentication behavior. |
 | [Canifi Life OS Garmin Connect skill](https://skills.sh/andrejones92/canifi-life-os/garmin-connect) | Skill published through skills.sh and integrated with a larger workflow | Keep setup standalone and avoid coupling to another assistant or life-management product. |
 | [barcia/mygarmin](https://github.com/barcia/mygarmin) | Self-hosted remote MCP with OAuth-oriented deployment | Preserve owner-only authorization and verify every OAuth and tunnel layer before enabling remote service. |
 | [tamcore/mygarmin](https://github.com/tamcore/mygarmin) | Multi-transport Go implementation | Avoid undocumented Connect endpoints and account-password/session authentication; use Garmin's documented Personal API only. |
 | [Garmin Connect Personal API Python client](https://github.com/garmin/connect-personal-api-python) | Official Apache-2.0 Python client/CLI with key-file and environment setup, direct endpoint commands, and maintained endpoint wrappers | Rust distribution, MCP tool schemas and assistant workflow guidance; use its operation map as a cross-check, not copied code. |
 
-Competitor review is not a security audit of those repositories. No external code is copied into this project.
+Competitor review is not a security audit of those repositories. No external code is copied into this project. The MyGarmin discovery query for `geeksambhu/mygarmin` was not returned by public web search on this date; the skills CLI clean-install check passed earlier for alpha5 but the alpha6/alpha7 retest is blocked by the local Node runtime's missing Homebrew `simdutf` library. The directory listing is therefore unverified.
 
 ## Design decisions
 
