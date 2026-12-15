@@ -43,11 +43,30 @@ pub(crate) async fn serve(bind: SocketAddr) -> Result<(), AppError> {
     );
     axum::serve(listener, app)
         .with_graceful_shutdown(async move {
-            let _ = tokio::signal::ctrl_c().await;
+            shutdown_signal().await;
             shutdown.cancel();
         })
         .await
         .map_err(|_| AppError::Message("MyGarmin HTTP server stopped unexpectedly.".into()))
+}
+
+#[cfg(unix)]
+async fn shutdown_signal() {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let Ok(mut terminate) = signal(SignalKind::terminate()) else {
+        let _ = tokio::signal::ctrl_c().await;
+        return;
+    };
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {},
+        _ = terminate.recv() => {},
+    }
+}
+
+#[cfg(not(unix))]
+async fn shutdown_signal() {
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 fn comma_separated_env(name: &str) -> Result<Option<Vec<String>>, AppError> {
