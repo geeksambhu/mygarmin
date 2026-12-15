@@ -833,7 +833,7 @@ dependencies = [
 
 [[package]]
 name = "garmin-client"
-version = "0.1.0-alpha.9"
+version = "0.1.0-alpha.10"
 dependencies = [
  "chrono",
  "reqwest",
@@ -1349,7 +1349,7 @@ dependencies = [
 
 [[package]]
 name = "mygarmin"
-version = "0.1.0-alpha.9"
+version = "0.1.0-alpha.10"
 dependencies = [
  "axum",
  "chrono",
@@ -1374,7 +1374,7 @@ dependencies = [
 
 [[package]]
 name = "mygarmin-storage"
-version = "0.1.0-alpha.9"
+version = "0.1.0-alpha.10"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.4.4",

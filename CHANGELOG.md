@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.10 - 2026-12-15
 
 - Add a compact adjacent-week MCP report over seven documented Garmin daily fields, preserving sample counts and missing-data warnings.
 - Include the weekly report in `get_capabilities`; validate its date range with checked calendar arithmetic.
@@ -11,8 +11,12 @@
 - Add Garmin's separate individual weight-entry operation (`weight_entries`) for bounded history queries.
 - Expose Garmin's single-date user summary as `user_summary`, separate from the V2 daily-summary response.
 - Allow supported read-only metric CLI queries to run against clearly labelled synthetic fixtures with `MYGARMIN_DEMO=1`, without loading credentials or configuration.
-- Verify the ARM64 container demo and authenticated Streamable HTTP flow on the Raspberry Pi using synthetic data only.
-- Garmin, Cloudflare Portal, and ChatGPT live connections remain unverified.
+- Add a separate Garmin single-date user summary and individual weight-entry history operation.
+- Add a lockfile source and known-malicious-release guard before CI and release builds; do not add Rust dependencies.
+- Require exact Host allowlists and explicit opt-in for container bridge binds while Compose remains host-loopback-only.
+- Add stdio, protected Streamable HTTP, Docker, and Agent Skill validation to CI.
+- Pin Dockerfile frontend and document current skills CLI/catalog verification results.
+- Live Garmin, ChatGPT and Cloudflare Portal authorization remain unverified; this release requires owner setup for remote access.
 
 ## 0.1.0-alpha.9
 

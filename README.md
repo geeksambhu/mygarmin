@@ -21,7 +21,7 @@ Privacy-first Garmin Connect Personal API client, MCP stdio server, CLI, and Age
 Install Rust 2024 toolchain, then:
 
 ```sh
-cargo install --git https://github.com/geeksambhu/mygarmin --tag v0.1.0-alpha.9 --locked mygarmin
+cargo install --git https://github.com/geeksambhu/mygarmin --tag v0.1.0-alpha.10 --locked mygarmin
 mygarmin init
 mygarmin doctor
 mygarmin today --json
