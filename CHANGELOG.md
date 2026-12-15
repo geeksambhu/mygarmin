@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-alpha.3
+
+- Generate a locked-dependency SPDX 2.3 SBOM with release assets and checksums.
+- Attest each platform archive's provenance and the SBOM with GitHub artifact attestations.
+- Use the Pi deployment port configured for the target host without changing unrelated listeners.
+- Keep Cloudflare DNS/tunnel and live Garmin/ChatGPT verification explicit; no credentials or health records are included.
+
 ## 0.1.0-alpha.2
 
 - Add authenticated loopback Streamable HTTP transport using the official RMCP server transport.

@@ -11,7 +11,7 @@ mygarmin doctor
 mygarmin today --json
 ```
 
-Prebuilt platform archives, when available, are published on the [GitHub Releases page](https://github.com/geeksambhu/mygarmin/releases) with SHA-256 checksum files. Verify the checksum before installing a downloaded executable.
+Prebuilt platform archives, when available, are published on the [GitHub Releases page](https://github.com/geeksambhu/mygarmin/releases) with SHA-256 checksum files, an SPDX dependency SBOM, and GitHub artifact attestations. Verify the checksum and attestation before installing a downloaded executable.
 
 `mygarmin init` asks for the Garmin API key in a hidden prompt and stores it in the OS credential store. Headless Linux users can use a mode-`0600` secret file through `MYGARMIN_API_KEY_FILE`. See [API key setup](garmin-api-key.md).
 
