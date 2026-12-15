@@ -1,4 +1,4 @@
-use crate::garmin::parse_date;
+use crate::garmin::{menstrual_endpoint, parse_date};
 use crate::{
     AppError, Garmin, capabilities, current_date, demo_daily, endpoint, load_api_key, load_config,
     redact_location_in_place,
@@ -68,6 +68,23 @@ struct ActivityArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct NoArgs {}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct MenstrualArgs {
+    /// Choose `summary` or the detailed `day_view`.
+    view: MenstrualView,
+    /// Calendar date in YYYY-MM-DD; defaults to today in the configured timezone.
+    date: Option<String>,
+    /// Current local date for a day-view request; defaults to today.
+    today_date: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum MenstrualView {
+    Summary,
+    DayView,
+}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct HealthMetricArgs {
@@ -320,6 +337,53 @@ impl MyGarmin {
     ) -> Result<CallToolResult, McpError> {
         tool_result(self, "activity_types", None, None, 1).await
     }
+
+    #[tool(
+        name = "get_menstrual_health",
+        description = "Read highly sensitive menstrual-cycle data. Call only when the user explicitly asks for menstrual or cycle information; never include it in a general health or recovery summary.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn get_menstrual_health(
+        &self,
+        Parameters(args): Parameters<MenstrualArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let date = parse_date(args.date).map_err(mcp_error)?;
+        let today_date = parse_date(args.today_date).map_err(mcp_error)?;
+        let view = match args.view {
+            MenstrualView::Summary => "summary",
+            MenstrualView::DayView => "day_view",
+        };
+        let demo = env::var("MYGARMIN_DEMO").as_deref() == Ok("1");
+        let units = if demo {
+            None
+        } else {
+            Some(load_config().map_err(mcp_error)?.units)
+        };
+        let data = if demo {
+            demo_response("menstrual_health")
+                .ok_or_else(|| McpError::internal_error("missing demo marker", None))?
+        } else {
+            let client = self.client().await.map_err(mcp_error)?;
+            menstrual_endpoint(&client, view, &date, Some(&today_date))
+                .await
+                .map_err(mcp_error)?
+        };
+        let operation = if view == "summary" {
+            "menstrual_summary"
+        } else {
+            "menstrual_day_view"
+        };
+        Ok(CallToolResult::structured(response_envelope(
+            requested_period(operation, Some(&date), None, 1),
+            data,
+            demo,
+            units.as_deref(),
+        )))
+    }
 }
 
 fn mcp_error(error: AppError) -> McpError {
@@ -367,7 +431,8 @@ pub(crate) fn requested_period(
     days: u16,
 ) -> String {
     match name {
-        "daily_summary" | "sleep" | "heart_rate" | "heart_rate_zones" | "fitness_age" => {
+        "daily_summary" | "sleep" | "heart_rate" | "heart_rate_zones" | "fitness_age"
+        | "menstrual_summary" | "menstrual_day_view" => {
             date.map(str::to_owned).unwrap_or_else(current_date)
         }
         "steps"
@@ -439,7 +504,8 @@ fn demo_response(name: &str) -> Option<Value> {
         | "wellness_activity_summaries"
         | "effective_weight_goals"
         | "food_logs"
-        | "activity_types" => {
+        | "activity_types"
+        | "menstrual_health" => {
             json!({"demo":true,"metric":name,"sample":"synthetic demonstration value only; not a Garmin API response","source":"synthetic demo data"})
         }
         _ => return None,

@@ -42,5 +42,5 @@ The direct dependencies and code-generation/build-script review are in [dependen
 
 - Verify a live Cloudflare Portal owner policy, tunnel route, and ChatGPT OAuth connection before claiming remote deployment support.
 - Extend Garmin mock-server coverage for expiry/retry and remaining endpoint mappings; current tests cover key exchange and the implemented metric paths.
-- Continue expanding capability coverage from the current official Swagger and Garmin's maintained Personal API reference, with account/device availability distinguished from unsupported operations.
+- Expand capability coverage further from the current official Swagger and Garmin's maintained Personal API reference, with account/device availability distinguished from unsupported operations.
 - Complete live Garmin verification privately and ChatGPT client compatibility testing before claiming those integrations work.

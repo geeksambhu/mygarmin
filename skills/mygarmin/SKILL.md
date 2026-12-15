@@ -33,10 +33,11 @@ Use the smallest relevant read-only query. Check `get_connection_status` and `ge
 - `get_activity_workouts`
 - `get_activity_types`
 - `get_health_metrics`
+- `get_menstrual_health` (only when the user explicitly asks about cycle information)
 - `get_connection_status`
 - `get_capabilities`
 
-`get_health_metrics` accepts only `steps`, `stress`, `hydration`, `hrv`, `body_battery`, `weight`, `heart_rate`, `heart_rate_zones`, `fitness_age`, `vo2_max`, `spo2`, `sleep_summaries`, `wellness_activity_summaries`, `effective_weight_goals`, and `food_logs`. Check `get_capabilities` for exact current coverage. The preview has no training readiness, official training status, derived analytics, or persistent sync. HTTP MCP is available only on loopback with a separate origin bearer; internet access requires an independently configured owner-only OAuth gateway. See `references/metrics.md`.
+`get_health_metrics` accepts only `steps`, `stress`, `hydration`, `hrv`, `body_battery`, `weight`, `heart_rate`, `heart_rate_zones`, `fitness_age`, `vo2_max`, `spo2`, `sleep_summaries`, `wellness_activity_summaries`, `effective_weight_goals`, and `food_logs`. Call `get_menstrual_health` only after an explicit cycle-related request; never include this data in routine wellness summaries. Check `get_capabilities` for exact current coverage. The preview has no training readiness, official training status, derived analytics, or persistent sync. HTTP MCP is available only on loopback with a separate origin bearer; internet access requires an independently configured owner-only OAuth gateway. See `references/metrics.md`.
 
 ## References
 

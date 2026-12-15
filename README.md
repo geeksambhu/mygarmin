@@ -38,7 +38,7 @@ cargo run -p mygarmin -- demo
 
 Run `mygarmin serve --stdio` from an MCP-compatible client. See [Codex](docs/codex.md) and [Claude](docs/claude.md). For a secured self-hosted remote setup, `mygarmin serve --http` binds to loopback and requires an origin secret; see the [Cloudflare design and current verification status](docs/cloudflare-tunnel.md). Do not expose the origin listener directly.
 
-Tools: `get_connection_status`, `get_capabilities`, `get_daily_summary`, `get_sleep`, `get_activities`, `get_activity`, `get_activity_workouts`, `get_activity_types`, and `get_health_metrics`.
+Tools: `get_connection_status`, `get_capabilities`, `get_daily_summary`, `get_sleep`, `get_activities`, `get_activity`, `get_activity_workouts`, `get_activity_types`, `get_health_metrics`, and the explicit `get_menstrual_health` tool for cycle queries.
 
 ## Agent Skill
 

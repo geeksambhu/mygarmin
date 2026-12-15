@@ -402,6 +402,40 @@ pub(crate) async fn endpoint(
     }
 }
 
+pub(crate) async fn menstrual_endpoint(
+    client: &Garmin,
+    view: &str,
+    calendar_date: &str,
+    today_date: Option<&str>,
+) -> Result<Value, AppError> {
+    NaiveDate::parse_from_str(calendar_date, "%Y-%m-%d")
+        .map_err(|_| AppError::Message("Date must use YYYY-MM-DD.".into()))?;
+    match view {
+        "summary" => {
+            client
+                .get(
+                    &format!("/periodichealth-service/menstrualcycle/summary/{calendar_date}"),
+                    &[],
+                )
+                .await
+        }
+        "day_view" => {
+            let today = today_date.unwrap_or(calendar_date);
+            NaiveDate::parse_from_str(today, "%Y-%m-%d")
+                .map_err(|_| AppError::Message("today_date must use YYYY-MM-DD.".into()))?;
+            client
+                .get(
+                    &format!("/periodichealth-service/menstrualcycle/dayview/{calendar_date}"),
+                    &[("todayDate", today)],
+                )
+                .await
+        }
+        _ => Err(AppError::Message(
+            "Menstrual view must be `summary` or `day_view`.".into(),
+        )),
+    }
+}
+
 fn validate_activity_id(id: &str) -> Result<(), AppError> {
     let valid = id.len() <= 19
         && id.bytes().all(|byte| byte.is_ascii_digit())
@@ -577,6 +611,8 @@ mod tests {
             "/wellness-service/wellness/daily/spo2acclimation/2026-12-15",
             "/nutrition-service/food/logs/2026-12-15",
             "/activity-service/activity/activityTypes/simple",
+            "/periodichealth-service/menstrualcycle/summary/2026-12-15",
+            "/periodichealth-service/menstrualcycle/dayview/2026-12-15?todayDate=2026-12-15",
             "/activity-service/activity/9001001/workouts",
         ];
         let server_expected = expected;
@@ -644,12 +680,20 @@ mod tests {
             ("spo2", 1, None),
             ("food_logs", 1, None),
             ("activity_types", 1, None),
-            ("activity_workouts", 1, Some("9001001")),
         ] {
             endpoint(&client, metric, Some(date), activity_id, days)
                 .await
                 .unwrap();
         }
+        menstrual_endpoint(&client, "summary", date, None)
+            .await
+            .unwrap();
+        menstrual_endpoint(&client, "day_view", date, Some(date))
+            .await
+            .unwrap();
+        endpoint(&client, "activity_workouts", None, Some("9001001"), 1)
+            .await
+            .unwrap();
         assert!(
             endpoint(&client, "steps", Some(date), None, 29)
                 .await

@@ -297,6 +297,7 @@ mod tests {
         for expected in [
             "get_health_metrics",
             "get_activity_types",
+            "get_menstrual_health",
             "get_capabilities",
         ] {
             assert!(

@@ -25,7 +25,8 @@ Coverage describes this code, not what any account or device records. The Garmin
 | Effective weight goals | `GET /goal-service/goal/user/effective/weightgoal/{startDate}/{endDate}` | Implemented for a date range, locally capped at 90 days. |
 | Food logs | `GET /nutrition-service/food/logs/{calendarDate}` | Implemented for one date; may contain sensitive nutrition data. |
 | Activity types | `GET /activity-service/activity/activityTypes/simple` | Implemented as reference data; does not return a user's activity history. |
-| Profile, activity FIT downloads, personal records, menstrual health | Listed in the official Personal Swagger | Documented, not implemented by this version. |
+| Menstrual cycle summary and day view | `GET /periodichealth-service/menstrualcycle/summary/{calendarDate}` and `/dayview/{calendarDate}?todayDate={todayDate}` | Implemented behind a dedicated sensitive MCP tool. It should be called only when the user explicitly asks for cycle information, never as part of a general health summary. |
+| Profile, activity FIT downloads, personal records | Listed in the official Personal Swagger | Documented, not implemented by this version. |
 | Training readiness/status/load, training calendar/plans, race predictions, activity streams, strength exercise sets | Swagger coverage varies by operation; do not infer support from endpoint names | Not implemented or not independently verified. |
 | Optional user file imports / locally derived metrics | Not implemented | Not available. |
 

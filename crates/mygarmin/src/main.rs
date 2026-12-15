@@ -276,14 +276,14 @@ pub(crate) fn capabilities() -> Value {
             "VO2 max history",
             "SpO2 acclimation summary",
             "wellness activity summaries",
-            "food logs"
+            "food logs",
+            "menstrual-cycle summary and day view (explicitly requested tool only)"
         ],
         "documented_but_not_implemented": [
             "profile settings",
             "activity FIT download",
             "personal records",
-            "training status/load/readiness",
-            "menstrual health"
+            "training status/load/readiness"
         ],
         "not_asserted_as_available": [
             "training readiness",
