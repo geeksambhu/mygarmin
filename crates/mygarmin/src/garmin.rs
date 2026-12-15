@@ -4,10 +4,11 @@ use reqwest::{Client, StatusCode, header};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 use std::time::{Duration, Instant};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
 
 const API: &str = "https://personal.connectapi.garmin.com";
 const TOKEN_URL: &str = "https://personal.connectapi.garmin.com/personalapitoken-service/personal-api/personal-api-key/token";
+const MAX_CONCURRENT_REQUESTS: usize = 4;
 
 struct AuthState {
     token: Option<SecretString>,
@@ -20,6 +21,7 @@ pub(crate) struct Garmin {
     api_base: String,
     token_url: String,
     auth: Mutex<AuthState>,
+    request_permits: Semaphore,
 }
 
 impl std::fmt::Debug for Garmin {
@@ -51,6 +53,7 @@ impl Garmin {
                 token: None,
                 expires_at: None,
             }),
+            request_permits: Semaphore::new(MAX_CONCURRENT_REQUESTS),
         })
     }
 
@@ -92,6 +95,11 @@ impl Garmin {
     }
 
     pub(crate) async fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, AppError> {
+        let _permit = self
+            .request_permits
+            .acquire()
+            .await
+            .map_err(|_| AppError::Message("Garmin request limiter is unavailable.".into()))?;
         let mut token = self.token().await?;
         let mut auth_retried = false;
         let mut transient_retries = 0;
@@ -603,6 +611,33 @@ mod tests {
             serde_json::json!({"steps": 21})
         );
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn limits_in_flight_garmin_requests() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let base = format!("http://{address}");
+        let client = std::sync::Arc::new(
+            Garmin::with_urls(
+                SecretString::from("synthetic-test-key"),
+                base.clone(),
+                format!("{base}/token"),
+            )
+            .unwrap(),
+        );
+        let all_permits = client
+            .request_permits
+            .acquire_many(MAX_CONCURRENT_REQUESTS as u32)
+            .await
+            .unwrap();
+        let request_client = std::sync::Arc::clone(&client);
+        let request = tokio::spawn(async move { request_client.get("/daily", &[]).await });
+        tokio::task::yield_now().await;
+        assert!(!request.is_finished(), "request passed a saturated limiter");
+        drop(all_permits);
+        assert!(request.await.unwrap().is_err());
     }
 
     #[test]

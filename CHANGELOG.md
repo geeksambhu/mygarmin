@@ -4,7 +4,7 @@
 
 - Add documented read operations for VO2 max history, SpO2 acclimation, sleep summaries, wellness activity summaries, effective weight goals, nutrition logs, and activity type reference data.
 - Add a dedicated cycle-health tool with an explicit-use instruction for highly sensitive menstrual data.
-- Retry Garmin read requests on bounded 429/selected 5xx responses with Retry-After support and jittered backoff.
+- Retry Garmin read requests on bounded 429/selected 5xx responses with Retry-After support and jittered backoff; cap concurrent requests per client.
 - Expand the MCP metric allowlist and synthetic demo markers; keep added history queries locally bounded to 90 days.
 - Cross-check the API map against Garmin's maintained Personal API client without copying its implementation.
 - Keep release prerelease pending live Garmin, Cloudflare Portal, and ChatGPT verification.
