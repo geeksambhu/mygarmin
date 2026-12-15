@@ -186,7 +186,7 @@ jobs:
         id: image
         shell: bash
         run: |
-          digest="$(docker buildx imagetools inspect "$IMAGE:$RELEASE_TAG" | awk '$1 == "Digest:" { print $2; exit }')"
+          digest="$(docker buildx imagetools inspect "$IMAGE:$RELEASE_TAG" | awk '$1 == "Digest:" { digest = $2 } END { print digest }')"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - name: Attest container image provenance
