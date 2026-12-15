@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-alpha.4
+
+- Add digest-pinned, non-root Linux container build and hardened Docker Compose deployment for x86_64 and ARM64.
+- Publish multi-architecture GHCR images on release with BuildKit provenance and SBOM metadata.
+- Fix release SBOM attestation by associating the SBOM with the Linux release archive.
+- Validate the container build and synthetic demo locally; live Garmin, Cloudflare Portal, and ChatGPT remain unverified.
+
 ## 0.1.0-alpha.3
 
 - Generate a locked-dependency SPDX 2.3 SBOM with release assets and checksums.
