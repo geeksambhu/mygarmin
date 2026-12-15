@@ -310,6 +310,7 @@ mod tests {
             "get_capabilities",
             "get_daily_summaries",
             "get_trends",
+            "compare_periods",
         ] {
             assert!(
                 tools.iter().any(|tool| tool["name"] == expected),

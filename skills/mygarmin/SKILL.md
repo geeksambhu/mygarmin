@@ -29,6 +29,7 @@ Use the smallest relevant read-only query. Check `get_connection_status` and `ge
 - `get_daily_summary`
 - `get_daily_summaries`
 - `get_trends`
+- `compare_periods`
 - `get_sleep`
 - `get_activities`
 - `get_activity`
@@ -39,7 +40,7 @@ Use the smallest relevant read-only query. Check `get_connection_status` and `ge
 - `get_connection_status`
 - `get_capabilities`
 
-`get_health_metrics` accepts only `steps`, `stress`, `hydration`, `hrv`, `body_battery`, `weight`, `heart_rate`, `heart_rate_zones`, `fitness_age`, `vo2_max`, `spo2`, `sleep_summaries`, `wellness_activity_summaries`, `effective_weight_goals`, and `food_logs`. `get_daily_summaries` accepts inclusive `start_date`/`end_date` or `end_date`/`days` (up to 90 days). `get_trends` accepts only documented daily fields and 7, 14, 28, or 90-day windows; it reports missing dates and labels local calculations. Call `get_menstrual_health` only after an explicit cycle-related request; never include this data in routine wellness summaries. Check `get_capabilities` for exact current coverage. Training readiness, official training status/load, and persistent sync are unsupported. HTTP MCP is available only on loopback with a separate origin bearer; internet access requires an independently configured owner-only OAuth gateway. See `references/metrics.md`.
+`get_health_metrics` accepts only `steps`, `stress`, `hydration`, `hrv`, `body_battery`, `weight`, `heart_rate`, `heart_rate_zones`, `fitness_age`, `vo2_max`, `spo2`, `sleep_summaries`, `wellness_activity_summaries`, `effective_weight_goals`, and `food_logs`. `get_daily_summaries` accepts inclusive `start_date`/`end_date` or `end_date`/`days` (up to 90 days). `get_trends` and `compare_periods` accept only documented daily fields and 7, 14, 28, or 90-day windows; both report observed sample counts, missing coverage, and local formulas. Call `get_menstrual_health` only after an explicit cycle-related request; never include this data in routine wellness summaries. Check `get_capabilities` for exact current coverage. Training readiness, official training status/load, and persistent sync are unsupported. HTTP MCP is available only on loopback with a separate origin bearer; internet access requires an independently configured owner-only OAuth gateway. See `references/metrics.md`.
 
 ## References
 

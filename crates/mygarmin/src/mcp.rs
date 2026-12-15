@@ -1,4 +1,4 @@
-use crate::analytics::{DailyMetric, summarize};
+use crate::analytics::{DailyMetric, compare_summaries, summarize};
 use crate::parse_date;
 use crate::{
     AppError, Garmin, capabilities, current_date, demo_daily, load_api_key, load_config,
@@ -219,6 +219,28 @@ struct TrendArgs {
     end_date: Option<String>,
     /// Inclusive history window; choose 7, 14, 28, or 90 days. Defaults to 28.
     days: Option<u16>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ComparePeriodsArgs {
+    /// Allowlisted daily measurement to compare.
+    metric: TrendMetric,
+    /// End date of the current local-calendar period. Omit for today.
+    end_date: Option<String>,
+    /// Length of each adjacent period; choose 7, 14, 28, or 90 days. Defaults to 28.
+    days: Option<u16>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DateRange {
+    start: NaiveDate,
+    end: NaiveDate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ComparisonRanges {
+    current: DateRange,
+    previous: DateRange,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
@@ -477,6 +499,96 @@ impl MyGarmin {
     }
 
     #[tool(
+        name = "compare_periods",
+        description = "Compare the observed daily mean for an allowlisted Garmin measurement across two adjacent equal-length periods. Reports sample counts, coverage, missing-data warnings, absolute change, and percent change only when the previous mean is nonzero.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn compare_periods(
+        &self,
+        Parameters(args): Parameters<ComparePeriodsArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let days = args.days.unwrap_or(28);
+        let end_date = parse_date(args.end_date).map_err(mcp_error)?;
+        let end = NaiveDate::parse_from_str(&end_date, "%Y-%m-%d")
+            .map_err(|_| McpError::invalid_params("end_date must use YYYY-MM-DD", None))?;
+        let ComparisonRanges { current, previous } = comparison_ranges(end, days)?;
+
+        let demo = env::var("MYGARMIN_DEMO").as_deref() == Ok("1");
+        let (current_data, current_cache, previous_data, previous_cache) = if demo {
+            let now = Utc::now().to_rfc3339();
+            let current_data = synthetic_daily_summaries(end, days);
+            let previous_data = synthetic_daily_summaries(previous.end, days);
+            let cache = || CacheInfo {
+                enabled: false,
+                hit: false,
+                retrieved_at: now.clone(),
+            };
+            (current_data, cache(), previous_data, cache())
+        } else {
+            let config = load_config().map_err(mcp_error)?;
+            let cache = self.cache(config.cache_enabled).await.map_err(mcp_error)?;
+            let (current_data, current_cache) = query_data(
+                self,
+                "daily_summaries",
+                &end_date,
+                None,
+                days,
+                None,
+                cache.clone(),
+            )
+            .await?;
+            let previous_data = query_data(
+                self,
+                "daily_summaries",
+                &previous.end.to_string(),
+                None,
+                days,
+                None,
+                cache,
+            )
+            .await?;
+            (
+                current_data,
+                current_cache,
+                previous_data.0,
+                previous_data.1,
+            )
+        };
+
+        let metric = args.metric.metric();
+        let current_summary = summarize(&current_data, metric, current.start, current.end);
+        let previous_summary = summarize(&previous_data, metric, previous.start, previous.end);
+        let comparison = compare_summaries(&current_summary, &previous_summary);
+        let mut response = json!({
+            "source": if demo { "synthetic demonstration data" } else { "Garmin Connect Personal API" },
+            "demo": demo,
+            "retrieved_at_utc": {
+                "current": current_cache.retrieved_at,
+                "previous": previous_cache.retrieved_at
+            },
+            "cache": {
+                "enabled": current_cache.enabled || previous_cache.enabled,
+                "current_hit": current_cache.hit,
+                "previous_hit": previous_cache.hit
+            },
+            "comparison": comparison
+        });
+        if current_cache.hit || previous_cache.hit {
+            response["freshness"] = json!(
+                "One or both periods came from the encrypted local cache; Garmin source synchronization age is unknown."
+            );
+            response["warnings"] = json!([
+                "One or both periods came from the encrypted local cache; Garmin source synchronization time is unavailable."
+            ]);
+        }
+        Ok(CallToolResult::structured(response))
+    }
+
+    #[tool(
         name = "get_sleep",
         description = "Get Garmin sleep data for the date Garmin assigns to the record (typically the wake date). Omit date for today.",
         annotations(
@@ -712,6 +824,34 @@ fn daily_summary_range(args: DailySummaryRangeArgs) -> Result<(String, u16), Mcp
         days
     };
     Ok((end_date, days))
+}
+
+fn comparison_ranges(end: NaiveDate, days: u16) -> Result<ComparisonRanges, McpError> {
+    if !matches!(days, 7 | 14 | 28 | 90) {
+        return Err(McpError::invalid_params(
+            "days must be one of 7, 14, 28, or 90",
+            None,
+        ));
+    }
+    let current_start = end
+        .checked_sub_signed(chrono::Duration::days(i64::from(days - 1)))
+        .ok_or_else(|| McpError::invalid_params("date range is out of bounds", None))?;
+    let previous_end = current_start
+        .pred_opt()
+        .ok_or_else(|| McpError::invalid_params("date range is out of bounds", None))?;
+    let previous_start = previous_end
+        .checked_sub_signed(chrono::Duration::days(i64::from(days - 1)))
+        .ok_or_else(|| McpError::invalid_params("date range is out of bounds", None))?;
+    Ok(ComparisonRanges {
+        current: DateRange {
+            start: current_start,
+            end,
+        },
+        previous: DateRange {
+            start: previous_start,
+            end: previous_end,
+        },
+    })
 }
 
 pub(crate) fn synthetic_daily_summaries(end: NaiveDate, days: u16) -> Value {
@@ -986,6 +1126,28 @@ mod tests {
         ] {
             assert!(daily_summary_range(args).is_err());
         }
+    }
+
+    #[test]
+    fn comparison_ranges_are_adjacent_and_equal_length() {
+        let end = NaiveDate::from_ymd_opt(2026, 6, 17).unwrap();
+        let ComparisonRanges { current, previous } = comparison_ranges(end, 7).unwrap();
+        assert_eq!(current.start.to_string(), "2026-06-11");
+        assert_eq!(current.end, end);
+        assert_eq!(previous.end.to_string(), "2026-06-10");
+        assert_eq!(previous.start.to_string(), "2026-06-04");
+        assert_eq!(
+            current.end.signed_duration_since(current.start).num_days(),
+            6
+        );
+        assert_eq!(
+            previous
+                .end
+                .signed_duration_since(previous.start)
+                .num_days(),
+            6
+        );
+        assert!(comparison_ranges(end, 8).is_err());
     }
 
     #[test]

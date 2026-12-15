@@ -156,6 +156,66 @@ pub(crate) fn summarize(
     })
 }
 
+pub(crate) fn compare_summaries(current: &Value, previous: &Value) -> Value {
+    let current_mean = current.get("mean").and_then(Value::as_f64);
+    let previous_mean = previous.get("mean").and_then(Value::as_f64);
+    let delta = current_mean
+        .zip(previous_mean)
+        .map(|(now, before)| now - before);
+    let percent_change = previous_mean
+        .filter(|value| *value != 0.0)
+        .zip(current_mean)
+        .map(|(before, now)| (now - before) / before * 100.0);
+
+    let current_samples = current.get("sample_count").and_then(Value::as_u64);
+    let previous_samples = previous.get("sample_count").and_then(Value::as_u64);
+    let current_expected = current.get("expected_days").and_then(Value::as_u64);
+    let previous_expected = previous.get("expected_days").and_then(Value::as_u64);
+    let mut warnings = Vec::new();
+    if current_mean.is_none() || previous_mean.is_none() {
+        warnings.push("A period has no observations; change is unavailable.");
+    }
+    if current_samples
+        .zip(current_expected)
+        .is_some_and(|(n, d)| n < d)
+        || previous_samples
+            .zip(previous_expected)
+            .is_some_and(|(n, d)| n < d)
+    {
+        warnings
+            .push("At least one period has missing observations; means use observed days only.");
+    }
+    if previous_mean == Some(0.0) && current_mean.is_some() {
+        warnings.push("Percent change is unavailable because the previous mean is zero.");
+    }
+
+    json!({
+        "metric": current.get("metric"),
+        "unit": current.get("unit"),
+        "classification": "Locally derived comparison of Garmin-reported daily fields",
+        "formula": "current-period observed-day mean minus previous-period observed-day mean; missing days are excluded, not imputed",
+        "current": {
+            "period": current.get("period"),
+            "mean": current_mean,
+            "sample_count": current_samples,
+            "expected_days": current_expected,
+            "coverage_fraction": current.get("coverage_fraction")
+        },
+        "previous": {
+            "period": previous.get("period"),
+            "mean": previous_mean,
+            "sample_count": previous_samples,
+            "expected_days": previous_expected,
+            "coverage_fraction": previous.get("coverage_fraction")
+        },
+        "change": {
+            "current_minus_previous": delta,
+            "percent_change": percent_change
+        },
+        "warnings": warnings
+    })
+}
+
 fn mean(values: &[f64]) -> Option<f64> {
     (!values.is_empty()).then(|| {
         values.iter().enumerate().fold(0.0, |mean, (index, value)| {
@@ -202,5 +262,32 @@ mod tests {
         assert!(result["mean"].is_null());
         assert_eq!(result["missing_dates"].as_array().unwrap().len(), 2);
         assert!(!result["warnings"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn period_comparison_keeps_missingness_and_zero_baselines_explicit() {
+        let current = summarize(
+            &json!({"data":[
+                {"calendarDate":"2026-01-03","movement":{"steps":{"value":3000}}}
+            ]}),
+            DailyMetric::Steps,
+            NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            NaiveDate::from_ymd_opt(2026, 1, 3).unwrap(),
+        );
+        let previous = summarize(
+            &json!({"data":[
+                {"calendarDate":"2025-12-30","movement":{"steps":{"value":0}}},
+                {"calendarDate":"2025-12-31","movement":{"steps":{"value":0}}}
+            ]}),
+            DailyMetric::Steps,
+            NaiveDate::from_ymd_opt(2025, 12, 30).unwrap(),
+            NaiveDate::from_ymd_opt(2025, 12, 31).unwrap(),
+        );
+
+        let result = compare_summaries(&current, &previous);
+        assert_eq!(result["change"]["current_minus_previous"], 3000.0);
+        assert!(result["change"]["percent_change"].is_null());
+        assert_eq!(result["current"]["sample_count"], 1);
+        assert!(result["warnings"].as_array().unwrap().len() >= 2);
     }
 }
