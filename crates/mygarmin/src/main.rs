@@ -494,6 +494,7 @@ pub(crate) fn capabilities() -> Value {
             "daily summary range (up to 90 days)",
             "locally derived daily trends (steps, movement distance, active calories, resting heart rate, stress, intensity minutes)",
             "adjacent equal-length period comparisons for those same seven daily fields",
+            "seven-day report comparing adjacent weeks across those seven daily fields",
             "sleep",
             "sleep date-range summaries",
             "activity search",
@@ -534,6 +535,7 @@ pub(crate) fn capabilities() -> Value {
             "supported": ["steps", "movement_distance_meters", "active_kilocalories", "resting_heart_rate_bpm", "average_stress_level", "moderate_intensity_minutes", "vigorous_intensity_minutes"],
             "periods_days": [7, 14, 28, 90],
             "period_comparison": "adjacent equal-length calendar windows; observed-day means only",
+            "weekly_report": "latest seven calendar days versus preceding seven days; observed-day means only",
             "missing_values": "excluded from calculations and reported; never imputed as zero",
             "garmin_scores_recreated": false
         },
@@ -1408,6 +1410,18 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .contains(&json!("sleep"))
+        );
+        assert!(
+            capabilities()["implemented"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(
+                    "seven-day report comparing adjacent weeks across those seven daily fields"
+                ))
+        );
+        assert_eq!(
+            capabilities()["local_analytics"]["weekly_report"],
+            "latest seven calendar days versus preceding seven days; observed-day means only"
         );
         assert!(
             capabilities()["implemented"]
