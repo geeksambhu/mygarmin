@@ -24,7 +24,7 @@ Reviewed 2026-12-15. This is a dated snapshot; official API, protocol, and clien
 | [tamcore/mygarmin](https://github.com/tamcore/mygarmin) | Multi-transport Go implementation | Avoid undocumented Connect endpoints and account-password/session authentication; use Garmin's documented Personal API only. |
 | [Garmin Connect Personal API Python client](https://github.com/garmin/connect-personal-api-python) | Official Apache-2.0 Python client/CLI with key-file and environment setup, direct endpoint commands, and maintained endpoint wrappers | Rust distribution, MCP tool schemas and assistant workflow guidance; use its operation map as a cross-check, not copied code. |
 
-Competitor review is not a security audit of those repositories. No external code is copied into this project. The MyGarmin discovery query for `geeksambhu/mygarmin` was not returned by public web search on this date; the skills CLI clean-install check passed earlier for alpha5 but the alpha6/alpha7 retest is blocked by the local Node runtime's missing Homebrew `simdutf` library. The directory listing is therefore unverified.
+Competitor review is not a security audit of those repositories. No external code is copied into this project. A clean temporary install of alpha7 succeeded with the reviewed `skills` CLI v1.11.0. A separate genuine telemetry-enabled clean install also succeeded, but `skills find mygarmin --owner geeksambhu` still returns no listing. The skills.sh docs state that listings are based on anonymous CLI install telemetry and provide no separate submission form; directory listing remains unverified.
 
 ## Design decisions
 
