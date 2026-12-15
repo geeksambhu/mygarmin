@@ -257,12 +257,35 @@ pub(crate) fn parse_date(value: Option<String>) -> Result<String, AppError> {
 
 pub(crate) fn load_config() -> Result<Config, AppError> {
     let path = config_path();
-    let bytes = fs::read(&path).map_err(|_| {
+    let bytes = read_config_file(&path)?;
+    parse_config(&bytes)
+}
+
+fn read_config_file(path: &Path) -> Result<Vec<u8>, AppError> {
+    let metadata = fs::symlink_metadata(path).map_err(|_| {
         AppError::Message(
             "Cannot read the MyGarmin configuration. Run `mygarmin init` and check file permissions.".into(),
         )
     })?;
-    parse_config(&bytes)
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err(AppError::Message(
+            "The MyGarmin configuration must be a regular file, not a symlink.".into(),
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return Err(AppError::Message(
+                "The MyGarmin configuration must be private (chmod 600).".into(),
+            ));
+        }
+    }
+    fs::read(path).map_err(|_| {
+        AppError::Message(
+            "Cannot read the MyGarmin configuration. Run `mygarmin init` and check file permissions.".into(),
+        )
+    })
 }
 
 fn parse_config(bytes: &[u8]) -> Result<Config, AppError> {
@@ -1246,6 +1269,36 @@ mod tests {
                 .to_string()
                 .contains("configuration is invalid JSON")
         );
+    }
+
+    #[test]
+    fn config_file_reader_rejects_insecure_permissions_and_symlinks() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "mygarmin-config-test-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("config.json");
+        fs::write(&path, br#"{"timezone":"UTC","units":"metric"}"#).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            assert!(read_config_file(&path).is_ok());
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(read_config_file(&path).is_err());
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            let link = directory.join("config-link.json");
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            assert!(read_config_file(&link).is_err());
+        }
+        #[cfg(not(unix))]
+        assert!(read_config_file(&path).is_ok());
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
