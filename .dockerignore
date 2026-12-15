@@ -1,0 +1,13 @@
+.git
+target
+.env
+.env.*
+*.fit
+*.gpx
+*.tcx
+*.sqlite*
+*.db
+secrets
+.secrets
+*.key
+*.pem

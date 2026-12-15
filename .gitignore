@@ -1,0 +1,14 @@
+/target/
+.env
+.env.*
+!.env.example
+*.fit
+*.gpx
+*.tcx
+*.sqlite*
+*.db
+config.json
+secrets/
+.secrets/
+*.key
+*.pem

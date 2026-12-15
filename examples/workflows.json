@@ -1,0 +1,25 @@
+{
+  "synthetic": true,
+  "scenarios": [
+    {
+      "question": "How did I sleep last night?",
+      "calls": [{"name":"get_sleep","arguments":{"date":"2026-06-17"}}],
+      "expected": {"demo":true,"source":"synthetic demonstration data","data":{"demo":true,"sleepDurationSeconds":27900,"sleepScore":82,"source":"synthetic demo data"}}
+    },
+    {
+      "question": "Show today's Garmin stats.",
+      "calls": [{"name":"get_daily_summary","arguments":{"date":"2026-06-17"}}],
+      "expected": {"demo":true,"source":"synthetic demonstration data","data":{"demo":true,"steps":8421,"restingHeartRateBpm":54,"source":"synthetic demo data"}}
+    },
+    {
+      "question": "Analyze my recent run.",
+      "calls": [{"name":"get_activities","arguments":{"days":7}},{"name":"get_activity","arguments":{"activity_id":"9001001"}}],
+      "expected": {"demo":true,"source":"synthetic demonstration data","data":{"demo":true,"activityType":"running","distanceMeters":5000,"durationSeconds":1530,"source":"synthetic demo data"}}
+    },
+    {
+      "question": "What Garmin measurements are available?",
+      "calls": [{"name":"get_capabilities","arguments":{}}],
+      "expected": {"demo":true,"provider":"Garmin Connect Personal API","read_only":true,"implemented":["daily summary","sleep","activity search","activity details"]}
+    }
+  ]
+}

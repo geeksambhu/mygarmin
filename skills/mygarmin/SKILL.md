@@ -1,0 +1,43 @@
+---
+name: mygarmin
+description: Use Garmin Connect data to answer questions about Garmin, my workout, run, sleep, recovery, heart rate, HRV, Body Battery, training readiness, VO2 max, weekly training, marathon preparation, or fitness trends. Prefer configured mygarmin MCP tools; use the CLI only when available and appropriate.
+license: MIT
+compatibility: Requires mygarmin configured locally, or compatible Garmin MCP tools supplied by the host. Never request Garmin credentials in chat.
+metadata:
+  author: geeksambhu
+  version: "0.1.0"
+---
+
+# Garmin Connect
+
+Use the smallest relevant read-only query. Check `get_connection_status` and `get_capabilities` before assuming an endpoint or metric exists.
+
+## Safe workflow
+
+1. Prefer Garmin MCP tools. Use `mygarmin` CLI only if the client cannot call the configured MCP server and the executable exists.
+2. For first use, direct the user to `references/setup.md`. Never ask the user to paste a key, token, or secret into chat. Never read secret files into context or print tokens.
+3. Check the date, configured timezone, source, and freshness before interpreting results. Today's partial data can change after device sync. Garmin usually associates sleep with its wake date; preserve Garmin's calendar date.
+4. Ask for a precise metric or period only when needed. Use the narrowest range that answers the question.
+5. State which fields are absent or unsupported. Absence can mean the device did not record it, sync is stale, or the API does not expose it; do not silently treat missing values as zero.
+6. Distinguish Garmin-reported values from local calculations. Do not invent Garmin scores, diagnose medical conditions, predict injury, or claim causation from correlations.
+7. Avoid returning routes, GPS, home locations, device identifiers, or unnecessary raw samples. Ask before sharing precise location. Remember returned data is handled under the connected assistant's policies.
+8. Summarize briefly and offer deeper analysis only when useful. Compare against the user's own history when enough observations exist; state sample count and coverage.
+
+## Available tools in this preview
+
+- `get_daily_summary`
+- `get_sleep`
+- `get_activities`
+- `get_activity`
+- `get_connection_status`
+- `get_capabilities`
+
+The preview has no training readiness, official training status, recovery, advanced analytics, remote HTTP, or persistent sync support. See `references/metrics.md`.
+
+## References
+
+- Setup and executable distinction: `references/setup.md`
+- Available metrics: `references/metrics.md`
+- Analysis patterns: `references/analysis.md`
+- Troubleshooting: `references/troubleshooting.md`
+- Privacy: `references/privacy.md`
