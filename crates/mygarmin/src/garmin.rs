@@ -208,6 +208,106 @@ pub(crate) async fn endpoint(
                 .get("/sleep-service/sleep/dailySleep", &[("date", &today)])
                 .await
         }
+        "steps" | "stress" | "hydration" | "hrv" | "body_battery" | "weight" => {
+            let maximum = match name {
+                "steps" | "stress" => 28,
+                "hydration" | "body_battery" => 31,
+                _ => 90,
+            };
+            if days == 0 || days > maximum {
+                return Err(AppError::Message(format!(
+                    "The {name} range must be between 1 and {maximum} days."
+                )));
+            }
+            let end = NaiveDate::parse_from_str(&today, "%Y-%m-%d")
+                .map_err(|_| AppError::Message("Date must use YYYY-MM-DD.".into()))?;
+            let start = end
+                .checked_sub_signed(chrono::Duration::days(days.saturating_sub(1) as i64))
+                .ok_or_else(|| {
+                    AppError::Message("Date range is outside supported calendar range.".into())
+                })?;
+            let (start, end) = (start.to_string(), end.to_string());
+            match name {
+                "steps" => {
+                    client
+                        .get(
+                            &format!("/usersummary-service/stats/steps/daily/{start}/{end}"),
+                            &[],
+                        )
+                        .await
+                }
+                "stress" => {
+                    client
+                        .get(
+                            &format!("/usersummary-service/stats/stress/daily/{start}/{end}"),
+                            &[],
+                        )
+                        .await
+                }
+                "hydration" => {
+                    client
+                        .get(
+                            &format!("/usersummary-service/stats/hydration/daily/{start}/{end}"),
+                            &[],
+                        )
+                        .await
+                }
+                "hrv" => {
+                    client
+                        .get(&format!("/hrv-service/hrv/daily/{start}/{end}"), &[])
+                        .await
+                }
+                "body_battery" => {
+                    client
+                        .get(
+                            "/wellness-service/wellness/bodyBattery/reports/daily",
+                            &[("startDate", &start), ("endDate", &end)],
+                        )
+                        .await
+                }
+                "weight" => {
+                    client
+                        .get(
+                            &format!("/weight-service/weight/range/{start}/{end}"),
+                            &[("includeAll", "false")],
+                        )
+                        .await
+                }
+                _ => unreachable!("metric name was matched above"),
+            }
+        }
+        "heart_rate" => {
+            client
+                .get(
+                    "/wellness-service/wellness/dailyHeartRate",
+                    &[("date", &today)],
+                )
+                .await
+        }
+        "heart_rate_zones" => {
+            client
+                .get(
+                    "/biometric-service/heartRateZones/v2",
+                    &[("generateDefaults", "false")],
+                )
+                .await
+        }
+        "fitness_age" => {
+            client
+                .get(
+                    &format!("/fitnessage-service/fitnessage/v2/{today}"),
+                    &[("fullHistoryScan", "false")],
+                )
+                .await
+        }
+        "activity_workouts" => {
+            let id =
+                activity_id.ok_or_else(|| AppError::Message("activity_id is required.".into()))?;
+            validate_activity_id(id)?;
+            client
+                .get(&format!("/activity-service/activity/{id}/workouts"), &[])
+                .await
+        }
         "activities" => {
             let since = NaiveDate::parse_from_str(&today, "%Y-%m-%d")
                 .map_err(|_| AppError::Message("Date must use YYYY-MM-DD.".into()))?
@@ -232,17 +332,25 @@ pub(crate) async fn endpoint(
         "activity" => {
             let id =
                 activity_id.ok_or_else(|| AppError::Message("activity_id is required.".into()))?;
-            if !id.bytes().all(|b| b.is_ascii_digit()) {
-                return Err(AppError::Message(
-                    "activity_id must contain digits only.".into(),
-                ));
-            }
+            validate_activity_id(id)?;
             client
                 .get(&format!("/activity-service/activity/{id}"), &[])
                 .await
         }
         _ => Err(AppError::Message("Unknown Garmin tool.".into())),
     }
+}
+
+fn validate_activity_id(id: &str) -> Result<(), AppError> {
+    let valid = id.len() <= 19
+        && id.bytes().all(|byte| byte.is_ascii_digit())
+        && id.parse::<i64>().is_ok_and(|value| value > 0);
+    if !valid {
+        return Err(AppError::Message(
+            "activity_id must be a positive Garmin 64-bit numeric identifier.".into(),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -307,6 +415,171 @@ mod tests {
         .unwrap();
         let response = client.get("/daily", &[]).await.unwrap();
         assert_eq!(response, serde_json::json!({"steps": 42}));
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn unauthorized_read_renews_token_and_retries_once() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for request_number in 0..4 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0; 1024];
+                loop {
+                    let count = stream.read(&mut buffer).await.unwrap();
+                    if count == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..count]);
+                    if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let request = String::from_utf8(request).unwrap();
+                let (status, body) = match request_number {
+                    0 => {
+                        assert!(request.starts_with("POST /token "));
+                        (
+                            "200 OK",
+                            r#"{"access_token":"token-one","expires_in":86400}"#,
+                        )
+                    }
+                    1 => {
+                        assert!(request.starts_with("GET /daily "));
+                        assert!(request.contains("Bearer token-one"));
+                        ("401 Unauthorized", "")
+                    }
+                    2 => {
+                        assert!(request.starts_with("POST /token "));
+                        (
+                            "200 OK",
+                            r#"{"access_token":"token-two","expires_in":86400}"#,
+                        )
+                    }
+                    _ => {
+                        assert!(request.starts_with("GET /daily "));
+                        assert!(request.contains("Bearer token-two"));
+                        ("200 OK", r#"{"steps":84}"#)
+                    }
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+
+        let base = format!("http://{address}");
+        let client = Garmin::with_urls(
+            SecretString::from("synthetic-test-key"),
+            base.clone(),
+            format!("{base}/token"),
+        )
+        .unwrap();
+        assert_eq!(
+            client.get("/daily", &[]).await.unwrap(),
+            serde_json::json!({"steps": 84})
+        );
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn activity_id_must_fit_garmin_integer_range() {
+        assert!(validate_activity_id("9001001").is_ok());
+        assert!(validate_activity_id("0").is_err());
+        assert!(validate_activity_id("-1").is_err());
+        assert!(validate_activity_id("9223372036854775808").is_err());
+        assert!(validate_activity_id("9".repeat(20).as_str()).is_err());
+    }
+
+    #[tokio::test]
+    async fn documented_metric_operations_use_fixed_paths_and_bounded_ranges() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let expected = [
+            "/usersummary-service/stats/steps/daily/2026-12-09/2026-12-15",
+            "/usersummary-service/stats/stress/daily/2026-12-14/2026-12-15",
+            "/usersummary-service/stats/hydration/daily/2026-11-15/2026-12-15",
+            "/hrv-service/hrv/daily/2026-12-14/2026-12-15",
+            "/wellness-service/wellness/bodyBattery/reports/daily?startDate=2026-12-14&endDate=2026-12-15",
+            "/weight-service/weight/range/2026-12-14/2026-12-15?includeAll=false",
+            "/wellness-service/wellness/dailyHeartRate?date=2026-12-15",
+            "/biometric-service/heartRateZones/v2?generateDefaults=false",
+            "/fitnessage-service/fitnessage/v2/2026-12-15?fullHistoryScan=false",
+            "/activity-service/activity/9001001/workouts",
+        ];
+        let server_expected = expected;
+        let server = tokio::spawn(async move {
+            for request_number in 0..=server_expected.len() {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0; 2048];
+                loop {
+                    let count = stream.read(&mut buffer).await.unwrap();
+                    if count == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..count]);
+                    if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let request = String::from_utf8(request).unwrap();
+                let (status, body) = if request_number == 0 {
+                    assert!(request.starts_with("POST /token "));
+                    (
+                        "200 OK",
+                        r#"{"access_token":"synthetic-access-token","expires_in":86400}"#,
+                    )
+                } else {
+                    let expected_path = server_expected[request_number - 1];
+                    assert!(request.starts_with(&format!("GET {expected_path} ")));
+                    assert!(
+                        request.contains("Authorization: Bearer synthetic-access-token")
+                            || request.contains("authorization: Bearer synthetic-access-token")
+                    );
+                    ("200 OK", "[]")
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+
+        let base = format!("http://{address}");
+        let client = Garmin::with_urls(
+            SecretString::from("synthetic-test-key"),
+            base.clone(),
+            format!("{base}/token"),
+        )
+        .unwrap();
+        let date = "2026-12-15";
+        for (metric, days, activity_id) in [
+            ("steps", 7, None),
+            ("stress", 2, None),
+            ("hydration", 31, None),
+            ("hrv", 2, None),
+            ("body_battery", 2, None),
+            ("weight", 2, None),
+            ("heart_rate", 1, None),
+            ("heart_rate_zones", 1, None),
+            ("fitness_age", 1, None),
+            ("activity_workouts", 1, Some("9001001")),
+        ] {
+            endpoint(&client, metric, Some(date), activity_id, days)
+                .await
+                .unwrap();
+        }
+        assert!(
+            endpoint(&client, "steps", Some(date), None, 29)
+                .await
+                .is_err()
+        );
         server.await.unwrap();
     }
 }

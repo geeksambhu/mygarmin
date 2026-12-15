@@ -19,7 +19,17 @@
     {
       "question": "What Garmin measurements are available?",
       "calls": [{"name":"get_capabilities","arguments":{}}],
-      "expected": {"demo":true,"provider":"Garmin Connect Personal API","read_only":true,"implemented":["daily summary","sleep","activity search","activity details"]}
+      "expected": {"demo":true,"provider":"Garmin Connect Personal API","read_only":true,"implemented":["daily summary","sleep","activity search","activity details","activity workout segments","steps range","stress range","hydration range","daily HRV summaries","Body Battery daily reports","daily heart rate","heart-rate zones","weight range summaries","fitness age"]}
+    },
+    {
+      "question": "Compare my HRV with my recent history.",
+      "calls": [{"name":"get_health_metrics","arguments":{"metric":"hrv","days":28,"date":"2026-06-17"}}],
+      "expected": {"demo":true,"classification":"Synthetic demonstration data; not a Garmin API response","data":{"demo":true,"metric":"hrv","source":"synthetic demo data"}}
+    },
+    {
+      "question": "Show my Garmin workout segments for this activity.",
+      "calls": [{"name":"get_activity_workouts","arguments":{"activity_id":"9001001"}}],
+      "expected": {"demo":true,"classification":"Synthetic demonstration data; not a Garmin API response","data":{"demo":true,"metric":"activity_workouts","source":"synthetic demo data"}}
     }
   ]
 }

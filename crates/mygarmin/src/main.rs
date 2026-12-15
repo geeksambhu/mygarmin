@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     env, fs, io,
+    io::IsTerminal,
     path::{Path, PathBuf},
 };
 
@@ -177,6 +178,9 @@ pub(crate) fn load_api_key() -> Result<SecretString, AppError> {
 }
 
 fn store_api_key(key: &str) -> Result<(), AppError> {
+    if let Some(path) = env::var_os("MYGARMIN_API_KEY_FILE") {
+        return write_secret_file(Path::new(&path), key);
+    }
     credential_entry()?.set_password(key).map_err(|_| {
         AppError::Message(
             "Could not save the API key in the operating system credential store.".into(),
@@ -184,8 +188,55 @@ fn store_api_key(key: &str) -> Result<(), AppError> {
     })
 }
 
+fn write_secret_file(path: &Path, key: &str) -> Result<(), AppError> {
+    if let Ok(metadata) = fs::symlink_metadata(path)
+        && (!metadata.is_file() || metadata.file_type().is_symlink())
+    {
+        return Err(AppError::Message(
+            "The configured API key path must be a regular file, not a symlink.".into(),
+        ));
+    }
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| {
+            AppError::Message("API key file path must have a valid file name.".into())
+        })?;
+    let temporary_path = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
+    let mut options = fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temporary_path)?;
+    use std::io::Write as _;
+    if let Err(error) = file
+        .write_all(key.as_bytes())
+        .and_then(|()| file.sync_all())
+    {
+        let _ = fs::remove_file(&temporary_path);
+        return Err(AppError::Io(error));
+    }
+    drop(file);
+    if let Err(error) = fs::rename(&temporary_path, path) {
+        let _ = fs::remove_file(&temporary_path);
+        return Err(AppError::Io(error));
+    }
+    #[cfg(unix)]
+    if let Ok(directory) = fs::File::open(parent) {
+        let _ = directory.sync_all();
+    }
+    Ok(())
+}
+
 pub(crate) fn capabilities() -> Value {
-    json!({"provider":"Garmin Connect Personal API","read_only":true,"official_swagger":"https://developer.garmin.com/gc-developer-program/personal/swagger-docs/","implemented":["daily summary","sleep","activity search","activity details"],"documented_but_not_implemented":["steps range","stress range","HRV daily and range","Body Battery","daily heart rate","heart-rate zones","weight","hydration","fitness age","profile settings","wellness activity summaries","activity FIT download","activity workouts","goals","menstrual health"],"not_asserted_as_available":["training readiness","training status","training calendar","training plans","race predictions","strength sets","activity time-series streams"]})
+    json!({"provider":"Garmin Connect Personal API","read_only":true,"official_swagger":"https://developer.garmin.com/gc-developer-program/personal/swagger-docs/","implemented":["daily summary","sleep","activity search","activity details","activity workout segments","steps range","stress range","hydration range","daily HRV summaries","Body Battery daily reports","daily heart rate","heart-rate zones","weight range summaries","fitness age"],"documented_but_not_implemented":["profile settings","wellness activity summaries","activity FIT download","personal records","training status/load/readiness","goals","menstrual health"],"not_asserted_as_available":["training readiness","training status","training calendar","training plans","race predictions","activity time-series streams","strength exercise sets"]})
 }
 
 #[derive(Parser)]
@@ -264,7 +315,8 @@ async fn run() -> Result<(), AppError> {
             println!(
                 "Garmin Connect Personal API key setup\n\nCreate your key at: https://connect.garmin.com/modern/settings/personal-api-key\nGarmin shows the key once. Keep it private; MyGarmin stores it in the operating system credential store."
             );
-            return auth_login().await;
+            let config = prompt_preferences()?;
+            return auth_login_with_config(config).await;
         }
         CommandKind::Demo => {
             println!("{}", serde_json::to_string_pretty(&demo_daily())?);
@@ -310,17 +362,27 @@ async fn run() -> Result<(), AppError> {
                 println!("Authenticated. API key is active.");
             }
             AuthCommand::Logout => {
-                let path = config_path();
-                if path.exists() {
-                    fs::remove_file(&path)?;
-                }
                 if env::var_os("MYGARMIN_API_KEY_FILE").is_some() {
+                    let path = config_path();
+                    if path.exists() {
+                        fs::remove_file(&path)?;
+                    }
                     println!(
                         "Local preferences removed. The API key file was left in place; remove the configured secret file yourself."
                     );
                 } else {
-                    if let Ok(entry) = credential_entry() {
-                        let _ = entry.delete_credential();
+                    let entry = credential_entry()?;
+                    match entry.delete_credential() {
+                        Ok(()) | Err(keyring::Error::NoEntry) => {}
+                        Err(_) => {
+                            return Err(AppError::Message(
+                                "Could not remove the Garmin credential from the operating system credential store.".into(),
+                            ));
+                        }
+                    }
+                    let path = config_path();
+                    if path.exists() {
+                        fs::remove_file(&path)?;
                     }
                     println!(
                         "Local Garmin credential and preferences removed. This does not revoke the key in Garmin Connect."
@@ -343,6 +405,53 @@ async fn run() -> Result<(), AppError> {
 }
 
 async fn auth_login() -> Result<(), AppError> {
+    let config = if config_path().exists() {
+        load_config()?
+    } else {
+        Config {
+            timezone: default_timezone(),
+            units: default_units(),
+        }
+    };
+    auth_login_with_config(config).await
+}
+
+fn prompt_preferences() -> Result<Config, AppError> {
+    if !io::stdin().is_terminal() {
+        return Err(AppError::Message(
+            "Run `mygarmin init` in a private interactive terminal. Use `mygarmin auth login` for credential rotation.".into(),
+        ));
+    }
+    let timezone = prompt_setting("IANA timezone", &default_timezone())?;
+    if timezone.parse::<Tz>().is_err() {
+        return Err(AppError::Message(
+            "Timezone must be a valid IANA timezone such as America/Chicago or UTC.".into(),
+        ));
+    }
+    let units = prompt_setting("Units (metric or imperial)", &default_units())?;
+    if !matches!(units.as_str(), "metric" | "imperial") {
+        return Err(AppError::Message(
+            "Units must be `metric` or `imperial`.".into(),
+        ));
+    }
+    Ok(Config { timezone, units })
+}
+
+fn prompt_setting(label: &str, default: &str) -> Result<String, AppError> {
+    use std::io::Write as _;
+    print!("{label} [{default}]: ");
+    io::stdout().flush()?;
+    let mut value = String::new();
+    io::stdin().read_line(&mut value)?;
+    let value = value.trim();
+    Ok(if value.is_empty() {
+        default.to_owned()
+    } else {
+        value.to_owned()
+    })
+}
+
+async fn auth_login_with_config(config: Config) -> Result<(), AppError> {
     let key =
         rpassword::prompt_password("Garmin Personal API key (hidden): ").map_err(AppError::from)?;
     if key.trim().is_empty() {
@@ -354,14 +463,8 @@ async fn auth_login() -> Result<(), AppError> {
         .get("/userprofile-service/userprofile/settings", &[])
         .await?;
     let path = config_path();
+    save_config(&path, &config)?;
     store_api_key(key.expose_secret())?;
-    save_config(
-        &path,
-        &Config {
-            timezone: default_timezone(),
-            units: default_units(),
-        },
-    )?;
     println!(
         "Garmin authentication verified. API key saved to the operating system credential store; preferences saved at {}.",
         path.display()
@@ -376,7 +479,7 @@ async fn print_query(
     days: u16,
     as_json: bool,
 ) -> Result<(), AppError> {
-    let _cfg = load_config()?;
+    let config = load_config()?;
     let client = Garmin::new(load_api_key()?)?;
     let mut data = endpoint(&client, name, date.as_deref(), id.as_deref(), days).await?;
     if name == "activity" || name == "activities" {
@@ -386,6 +489,7 @@ async fn print_query(
         mcp::requested_period(name, date.as_deref(), id.as_deref(), days),
         data,
         false,
+        Some(&config.units),
     );
     if as_json {
         println!("{}", serde_json::to_string_pretty(&output)?);
@@ -448,6 +552,48 @@ mod tests {
     fn demo_fixture_is_identified_as_synthetic() {
         assert_eq!(demo_daily()["demo"], true);
         assert_eq!(demo_daily()["source"], "synthetic demo data");
+        assert!(
+            mcp::response_envelope("today".into(), demo_daily(), true, None)["classification"]
+                .as_str()
+                .unwrap()
+                .contains("not a Garmin API response")
+        );
+    }
+
+    #[test]
+    fn secret_file_rotation_uses_private_permissions_and_rejects_symlinks() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "mygarmin-secret-test-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir(&directory).unwrap();
+        let secret_path = directory.join("api-key");
+        write_secret_file(&secret_path, "synthetic-first-key").unwrap();
+        assert_eq!(
+            fs::read_to_string(&secret_path).unwrap(),
+            "synthetic-first-key"
+        );
+        write_secret_file(&secret_path, "synthetic-rotated-key").unwrap();
+        assert_eq!(
+            fs::read_to_string(&secret_path).unwrap(),
+            "synthetic-rotated-key"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&secret_path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            let link_path = directory.join("api-key-link");
+            std::os::unix::fs::symlink(&secret_path, &link_path).unwrap();
+            assert!(write_secret_file(&link_path, "synthetic-key").is_err());
+        }
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

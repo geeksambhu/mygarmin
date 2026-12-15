@@ -25,7 +25,7 @@ The dependency graph contains procedural macros from Serde, Clap, Schemars, `thi
 ## Security review status
 
 - `cargo tree --workspace --locked -e normal,build` was inspected after dependency resolution. There are no Git or path dependencies.
-- RMCP's public security advisory page was reviewed on 2026-12-14. Disclosed affected version ranges and fixes are recorded as a release gate; the locked version must continue to pass the automated RustSec audit before release.
+- RMCP's public security advisory page was reviewed on 2026-12-14. The locked version is outside the disclosed affected ranges reviewed. No RustSec audit has been run for the full graph.
 - This review is not proof that any dependency is free of malicious code or future vulnerabilities. Do not use `cargo update` casually; review lockfile changes, source diffs, advisories, licenses, build scripts, and the resulting graph.
 - CI does not install `cargo-audit`, `cargo-deny`, or other executable crates. Dependabot is configured to surface vulnerable Cargo dependencies and GitHub Actions updates. A RustSec audit has not been run; never report one as passed without recording the tool version and output.
 - No known August 2026 Rust package compromise indicators (`arrayref` 0.3.10, `internment` 0.8.7, `append-only-vec` 0.1.9, or `proc-macro1`) are present in the locked graph reviewed for this build. This is a point-in-time check, not a guarantee against unknown or future malicious releases.

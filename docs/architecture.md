@@ -1,6 +1,6 @@
 # Architecture
 
-MyGarmin is a single Rust executable with a small Cargo workspace package. `main.rs` owns configuration, credentials, CLI orchestration, and MCP tool registration. `garmin.rs` owns the fixed-host Personal API client, key exchange, access-token lifecycle, bounded response reading, and documented endpoint mapping.
+MyGarmin is a single Rust executable built from a small Cargo workspace package. `main.rs` owns CLI orchestration and local configuration/credential handling. `mcp.rs` owns MCP tool registration, typed schemas, response envelopes, and stdio transport. `garmin.rs` owns the fixed-host Personal API client, key exchange, access-token lifecycle, bounded response reading, and documented endpoint mapping.
 
 ```mermaid
 flowchart LR

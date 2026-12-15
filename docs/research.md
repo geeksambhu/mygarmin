@@ -40,6 +40,6 @@ The direct dependencies and code-generation/build-script review are in [dependen
 ## Gaps to close before production use
 
 - Implement and independently test Streamable HTTP plus owner-only OAuth authorization.
-- Add Garmin mock-server coverage for key exchange, bounded response handling, expiry, retry, and all enabled endpoint mappings.
+- Extend Garmin mock-server coverage for expiry/retry and remaining endpoint mappings; current tests cover key exchange and the implemented metric paths.
 - Expand capability coverage only from the current official Swagger, with account/device availability distinguished from unsupported operations.
 - Complete live Garmin verification privately and ChatGPT client compatibility testing before claiming those integrations work.

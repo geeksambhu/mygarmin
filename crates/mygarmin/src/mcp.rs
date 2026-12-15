@@ -33,7 +33,6 @@ impl MyGarmin {
     async fn client(&self) -> Result<Arc<Garmin>, AppError> {
         let mut client = self.client.lock().await;
         if client.is_none() {
-            let _ = load_config()?;
             *client = Some(Arc::new(Garmin::new(load_api_key()?)?));
         }
         Ok(Arc::clone(client.as_ref().expect("client initialized")))
@@ -67,6 +66,46 @@ struct ActivityArgs {
     activity_id: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+struct HealthMetricArgs {
+    /// Allowlisted metric to query.
+    metric: HealthMetric,
+    /// End date in YYYY-MM-DD using the configured local calendar; defaults to today.
+    date: Option<String>,
+    /// Calendar days for range metrics. Omit for a seven-day default; the maximum varies by metric.
+    days: Option<u16>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum HealthMetric {
+    Steps,
+    Stress,
+    Hydration,
+    Hrv,
+    BodyBattery,
+    Weight,
+    HeartRate,
+    HeartRateZones,
+    FitnessAge,
+}
+
+impl HealthMetric {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Steps => "steps",
+            Self::Stress => "stress",
+            Self::Hydration => "hydration",
+            Self::Hrv => "hrv",
+            Self::BodyBattery => "body_battery",
+            Self::Weight => "weight",
+            Self::HeartRate => "heart_rate",
+            Self::HeartRateZones => "heart_rate_zones",
+            Self::FitnessAge => "fitness_age",
+        }
+    }
+}
+
 #[tool_router]
 impl MyGarmin {
     #[tool(
@@ -86,6 +125,7 @@ impl MyGarmin {
                 "provider": "synthetic demonstration data"
             })));
         }
+        load_config().map_err(mcp_error)?;
         let client = self.client().await.map_err(mcp_error)?;
         client
             .get("/userprofile-service/userprofile/settings", &[])
@@ -187,6 +227,63 @@ impl MyGarmin {
     ) -> Result<CallToolResult, McpError> {
         tool_result(self, "activity", None, Some(&args.activity_id), 1).await
     }
+
+    #[tool(
+        name = "get_health_metrics",
+        description = "Read an allowlisted Garmin Personal API health metric. Date ranges follow each operation's documented limit. Garmin's response schema is preserved.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn get_health_metrics(
+        &self,
+        Parameters(args): Parameters<HealthMetricArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let date = parse_date(args.date).map_err(mcp_error)?;
+        let metric = args.metric.as_str();
+        let max_days = match metric {
+            "steps" | "stress" => 28,
+            "hydration" | "body_battery" => 31,
+            "hrv" | "weight" => 90,
+            _ => 1,
+        };
+        let days = match args.days {
+            Some(_) if max_days == 1 => {
+                return Err(McpError::invalid_params(
+                    "days is only valid for range metrics",
+                    None,
+                ));
+            }
+            Some(days) => days,
+            None if max_days == 1 => 1,
+            None => 7,
+        };
+        if days == 0 || days > max_days {
+            return Err(McpError::invalid_params(
+                format!("days must be between 1 and {max_days} for {metric}"),
+                None,
+            ));
+        }
+        tool_result(self, metric, Some(&date), None, days).await
+    }
+
+    #[tool(
+        name = "get_activity_workouts",
+        description = "Get Garmin workout segments recorded within one activity. The activity identifier must be numeric.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn get_activity_workouts(
+        &self,
+        Parameters(args): Parameters<ActivityArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        tool_result(self, "activity_workouts", None, Some(&args.activity_id), 1).await
+    }
 }
 
 fn mcp_error(error: AppError) -> McpError {
@@ -201,6 +298,11 @@ async fn tool_result(
     days: u16,
 ) -> Result<CallToolResult, McpError> {
     let demo = env::var("MYGARMIN_DEMO").as_deref() == Ok("1");
+    let configured_units = if demo {
+        None
+    } else {
+        Some(load_config().map_err(mcp_error)?.units)
+    };
     let data = if demo {
         demo_response(name)
             .ok_or_else(|| McpError::invalid_params("This tool has no demo fixture", None))?
@@ -209,7 +311,7 @@ async fn tool_result(
         let mut value = endpoint(&client, name, date, activity_id, days)
             .await
             .map_err(mcp_error)?;
-        if name == "activity" || name == "activities" {
+        if name == "activity" || name == "activities" || name == "activity_workouts" {
             redact_location_in_place(&mut value);
         }
         value
@@ -218,6 +320,7 @@ async fn tool_result(
         requested_period(name, date, activity_id, days),
         data,
         demo,
+        configured_units.as_deref(),
     )))
 }
 
@@ -228,20 +331,33 @@ pub(crate) fn requested_period(
     days: u16,
 ) -> String {
     match name {
-        "daily_summary" | "sleep" => date.map(str::to_owned).unwrap_or_else(current_date),
-        "activities" => format!("last_{days}_calendar_days"),
-        "activity" => format!("activity:{}", activity_id.unwrap_or("unknown")),
+        "daily_summary" | "sleep" | "heart_rate" | "heart_rate_zones" | "fitness_age" => {
+            date.map(str::to_owned).unwrap_or_else(current_date)
+        }
+        "steps" | "stress" | "hydration" | "hrv" | "body_battery" | "weight" | "activities" => {
+            format!("last_{days}_calendar_days")
+        }
+        "activity" | "activity_workouts" => {
+            format!("activity:{}", activity_id.unwrap_or("unknown"))
+        }
         _ => "not_applicable".into(),
     }
 }
 
-pub(crate) fn response_envelope(period: String, data: Value, demo: bool) -> Value {
+pub(crate) fn response_envelope(
+    period: String,
+    data: Value,
+    demo: bool,
+    configured_units: Option<&str>,
+) -> Value {
     json!({
         "requested_period": period,
         "source": if demo { "synthetic demonstration data" } else { "Garmin Connect Personal API" },
         "retrieved_at_utc": Utc::now().to_rfc3339(),
         "freshness": if demo { "synthetic" } else { "retrieved now; Garmin source synchronization age is not reported by this endpoint" },
-        "classification": "Garmin-reported values; unnormalized API response",
+        "classification": if demo { "Synthetic demonstration data; not a Garmin API response" } else { "Garmin-reported values; unnormalized API response" },
+        "configured_units": configured_units,
+        "values_converted": false,
         "coverage": null,
         "warnings": ["Available fields depend on the Garmin account, device, and synchronization state."],
         "demo": demo,
@@ -260,6 +376,10 @@ fn demo_response(name: &str) -> Option<Value> {
         }
         "activity" => {
             json!({"demo":true,"activityId":"9001001","activityType":"running","distanceMeters":5000,"durationSeconds":1530,"averageHeartRateBpm":148,"source":"synthetic demo data"})
+        }
+        "steps" | "stress" | "hydration" | "hrv" | "body_battery" | "weight" | "heart_rate"
+        | "heart_rate_zones" | "fitness_age" | "activity_workouts" => {
+            json!({"demo":true,"metric":name,"sample":"synthetic demonstration value only; not a Garmin API response","source":"synthetic demo data"})
         }
         _ => return None,
     })

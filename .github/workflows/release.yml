@@ -1,0 +1,74 @@
+name: Release binaries
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing GitHub release tag to attach binaries to
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - runner: macos-latest
+            target: aarch64-apple-darwin
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout v7.0.1, verified commit
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+      - name: Validate release tag
+        shell: bash
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]
+      - name: Install pinned Rust
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Add target
+        run: rustup target add ${{ matrix.target }} --toolchain 1.100.1
+      - name: Build release binary
+        run: cargo +1.100.1 build --locked --release --package mygarmin --target ${{ matrix.target }}
+      - name: Package and checksum
+        id: package
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          asset="mygarmin-${RELEASE_TAG}-${{ matrix.target }}.tar.gz"
+          tar -C "target/${{ matrix.target }}/release" -czf "$asset" mygarmin
+          shasum -a 256 "$asset" > "$asset.sha256"
+          echo "asset=$asset" >> "$GITHUB_OUTPUT"
+      - name: Package and checksum Windows binary
+        id: package-windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $asset = "mygarmin-$env:RELEASE_TAG-${{ matrix.target }}.zip"
+          Compress-Archive -Path "target/${{ matrix.target }}/release/mygarmin.exe" -DestinationPath $asset
+          $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $asset" | Set-Content -NoNewline "$asset.sha256"
+          "asset=$asset" >> $env:GITHUB_OUTPUT
+      - name: Upload release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$RELEASE_TAG" "${{ steps.package.outputs.asset || steps.package-windows.outputs.asset }}" "${{ steps.package.outputs.asset || steps.package-windows.outputs.asset }}.sha256" --clobber

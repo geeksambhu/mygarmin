@@ -20,7 +20,7 @@ Privacy-first Garmin Connect Personal API client, MCP stdio server, CLI, and Age
 Install Rust 2024 toolchain, then:
 
 ```sh
-cargo install --git https://github.com/geeksambhu/mygarmin mygarmin
+cargo install --git https://github.com/geeksambhu/mygarmin --tag v0.1.0-alpha.1 --locked mygarmin
 mygarmin init
 mygarmin doctor
 mygarmin today --json
@@ -38,7 +38,7 @@ cargo run -p mygarmin -- demo
 
 Run `mygarmin serve --stdio` from an MCP-compatible client. See [Codex](docs/codex.md) and [Claude](docs/claude.md). The local server does not open a port. `mygarmin serve --http` is disabled until owner-only OAuth is implemented.
 
-Tools: `get_connection_status`, `get_capabilities`, `get_daily_summary`, `get_sleep`, `get_activities`, and `get_activity`.
+Tools: `get_connection_status`, `get_capabilities`, `get_daily_summary`, `get_sleep`, `get_activities`, `get_activity`, `get_activity_workouts`, and `get_health_metrics`.
 
 ## Agent Skill
 
@@ -67,6 +67,8 @@ The key authenticates the local server to Garmin. It is never an MCP tool argume
 
 Only metrics returned by documented operations and recorded by the user's device/account can be queried. Responses retain Garmin's documented payload shape, with location fields removed from activity responses. See [metrics matrix](docs/metrics.md) and [research](docs/research.md).
 
+Measurement values remain in Garmin's units; the selected display-unit preference is reported as metadata and `values_converted` remains false.
+
 ## Security and limitations
 
 - Local read-only design, default stdio transport, no telemetry, no persisted health records.
@@ -77,12 +79,14 @@ Only metrics returned by documented operations and recorded by the user's device
 
 Read [security model](docs/security.md), [privacy](docs/privacy.md), and [known limitations](docs/troubleshooting.md).
 
+The measured local binary size and startup baseline are in [performance notes](docs/performance.md). Raspberry Pi and server memory benchmarks are not yet available.
+
 ## Development
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-features
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --all-features --locked
 ```
 
 Live Garmin tests are not part of CI and have not been run.
