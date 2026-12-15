@@ -186,6 +186,19 @@ pub(crate) fn annotate_cache(envelope: &mut Value, info: CacheInfo) {
     }
 }
 
+fn annotate_weekly_freshness(envelope: &mut Value, demo: bool) {
+    envelope["freshness"] = json!(if demo {
+        "Synthetic demonstration values generated for this request."
+    } else {
+        "Retrieved from Garmin for this request; Garmin source synchronization time is unavailable."
+    });
+    if !demo {
+        envelope["warnings"] = json!([
+            "The Garmin Personal API response does not provide a verified source synchronization timestamp."
+        ]);
+    }
+}
+
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for MyGarmin {
     fn get_info(&self) -> ServerConfig {
@@ -527,6 +540,7 @@ impl MyGarmin {
         });
         response["demo"] = json!(demo);
         response["retrieved_at_utc"] = json!(cache_info.retrieved_at);
+        annotate_weekly_freshness(&mut response, demo);
         annotate_cache(&mut response, cache_info);
         Ok(CallToolResult::structured(response))
     }
@@ -1164,6 +1178,19 @@ mod tests {
         assert_eq!(envelope["retrieved_at_utc"], retrieved_at);
         assert!(envelope["freshness"].as_str().unwrap().contains("unknown"));
         assert!(envelope["warnings"][0].as_str().unwrap().contains("cache"));
+    }
+
+    #[test]
+    fn weekly_report_freshness_distinguishes_demo_and_garmin_data() {
+        let mut demo = json!({});
+        annotate_weekly_freshness(&mut demo, true);
+        assert!(demo["freshness"].as_str().unwrap().contains("Synthetic"));
+        assert!(demo.get("warnings").is_none());
+
+        let mut live = json!({});
+        annotate_weekly_freshness(&mut live, false);
+        assert!(live["freshness"].as_str().unwrap().contains("unavailable"));
+        assert!(live["warnings"][0].as_str().unwrap().contains("timestamp"));
     }
 
     #[test]
