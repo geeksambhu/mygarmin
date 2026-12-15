@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-alpha.7
+
+- Add bounded activity pagination and optional activity type/subtype filters to the CLI and MCP tool.
+- Return pagination metadata and validate filter characters before building the fixed Garmin query.
+- Keep dependency set unchanged; live Garmin behavior remains unverified until a key is configured.
+
 ## 0.1.0-alpha.6
 
 - Add documented read operations for VO2 max history, SpO2 acclimation, sleep summaries, wellness activity summaries, effective weight goals, nutrition logs, and activity type reference data.

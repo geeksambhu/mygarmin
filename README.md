@@ -10,7 +10,7 @@ Privacy-first Garmin Connect Personal API client, MCP stdio server, CLI, and Age
 
 - Hidden terminal entry for a Garmin Personal API key, followed by a live profile check.
 - OS credential-store support for the Garmin API key; systemd/container deployments can use a permission-restricted secret file. Access tokens stay in memory and renew after HTTP 401.
-- Read-only Garmin requests for daily summaries, sleep, activity search, and activity details.
+- Read-only Garmin requests for daily summaries, sleep, bounded and filterable activity search, and activity details.
 - Official `rmcp` MCP stdio transport with typed tool schemas for those operations plus connection status and capability discovery.
 - Synthetic demo output with explicit demo markers.
 - No health-data cache or telemetry.
@@ -20,11 +20,12 @@ Privacy-first Garmin Connect Personal API client, MCP stdio server, CLI, and Age
 Install Rust 2024 toolchain, then:
 
 ```sh
-cargo install --git https://github.com/geeksambhu/mygarmin --tag v0.1.0-alpha.6 --locked mygarmin
+cargo install --git https://github.com/geeksambhu/mygarmin --tag v0.1.0-alpha.7 --locked mygarmin
 mygarmin init
 mygarmin doctor
 mygarmin today --json
 mygarmin metric vo2-max --days 28 --json
+mygarmin activities --days 7 --limit 20 --activity-type running --json
 ```
 
 Garmin displays a Personal API key once. In Garmin Connect Web, open **Profile & Account → Settings → Personal API Key**, create the key, then enter it at the hidden prompt. Details: [Garmin API key setup](docs/garmin-api-key.md).

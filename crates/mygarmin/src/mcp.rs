@@ -4,7 +4,7 @@ use crate::{
     redact_location_in_place,
 };
 use chrono::Utc;
-use garmin_client::{endpoint, menstrual_endpoint};
+use garmin_client::{ActivitySearch, endpoint, menstrual_endpoint};
 use rmcp::schemars::JsonSchema;
 use rmcp::{
     ErrorData as McpError, ServerHandler, ServiceExt,
@@ -59,6 +59,14 @@ struct DateArgs {
 struct ActivityListArgs {
     /// Number of previous calendar days to include, from 1 through 90.
     days: Option<u16>,
+    /// Zero-based activity offset, capped at 10000.
+    offset: Option<u16>,
+    /// Page size from 1 through 100. Defaults to 20.
+    limit: Option<u8>,
+    /// Garmin activity type key, such as `running`.
+    activity_type: Option<String>,
+    /// Garmin activity subtype key, such as `trail_running`.
+    activity_sub_type: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -202,7 +210,7 @@ impl MyGarmin {
         Parameters(args): Parameters<DateArgs>,
     ) -> Result<CallToolResult, McpError> {
         let date = parse_date(args.date).map_err(mcp_error)?;
-        tool_result(self, "daily_summary", Some(&date), None, 1).await
+        tool_result(self, "daily_summary", Some(&date), None, 1, None).await
     }
 
     #[tool(
@@ -219,12 +227,12 @@ impl MyGarmin {
         Parameters(args): Parameters<DateArgs>,
     ) -> Result<CallToolResult, McpError> {
         let date = parse_date(args.date).map_err(mcp_error)?;
-        tool_result(self, "sleep", Some(&date), None, 1).await
+        tool_result(self, "sleep", Some(&date), None, 1, None).await
     }
 
     #[tool(
         name = "get_activities",
-        description = "List up to 20 Garmin activities from the previous 1 to 90 calendar days. Location fields are omitted.",
+        description = "Search Garmin activities over the previous 1 to 90 calendar days, with bounded offset/page size and optional activity type filters. Location fields are omitted.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -242,7 +250,14 @@ impl MyGarmin {
                 None,
             ));
         }
-        tool_result(self, "activities", None, None, days).await
+        let search = ActivitySearch::new(
+            args.offset.unwrap_or(0),
+            args.limit.unwrap_or(20),
+            args.activity_type,
+            args.activity_sub_type,
+        )
+        .map_err(mcp_error)?;
+        tool_result(self, "activities", None, None, days, Some(search)).await
     }
 
     #[tool(
@@ -258,7 +273,7 @@ impl MyGarmin {
         &self,
         Parameters(args): Parameters<ActivityArgs>,
     ) -> Result<CallToolResult, McpError> {
-        tool_result(self, "activity", None, Some(&args.activity_id), 1).await
+        tool_result(self, "activity", None, Some(&args.activity_id), 1, None).await
     }
 
     #[tool(
@@ -304,7 +319,7 @@ impl MyGarmin {
                 None,
             ));
         }
-        tool_result(self, metric, Some(&date), None, days).await
+        tool_result(self, metric, Some(&date), None, days, None).await
     }
 
     #[tool(
@@ -320,7 +335,15 @@ impl MyGarmin {
         &self,
         Parameters(args): Parameters<ActivityArgs>,
     ) -> Result<CallToolResult, McpError> {
-        tool_result(self, "activity_workouts", None, Some(&args.activity_id), 1).await
+        tool_result(
+            self,
+            "activity_workouts",
+            None,
+            Some(&args.activity_id),
+            1,
+            None,
+        )
+        .await
     }
 
     #[tool(
@@ -336,7 +359,7 @@ impl MyGarmin {
         &self,
         Parameters(_args): Parameters<NoArgs>,
     ) -> Result<CallToolResult, McpError> {
-        tool_result(self, "activity_types", None, None, 1).await
+        tool_result(self, "activity_types", None, None, 1, None).await
     }
 
     #[tool(
@@ -397,6 +420,7 @@ async fn tool_result(
     date: Option<&str>,
     activity_id: Option<&str>,
     days: u16,
+    activity_search: Option<ActivitySearch>,
 ) -> Result<CallToolResult, McpError> {
     let demo = env::var("MYGARMIN_DEMO").as_deref() == Ok("1");
     let configured_units = if demo {
@@ -410,20 +434,34 @@ async fn tool_result(
     } else {
         let client = server.client().await.map_err(mcp_error)?;
         let query_date = date.map(str::to_owned).unwrap_or_else(current_date);
-        let mut value = endpoint(&client, name, &query_date, activity_id, days)
-            .await
-            .map_err(mcp_error)?;
+        let mut value = endpoint(
+            &client,
+            name,
+            &query_date,
+            activity_id,
+            days,
+            activity_search.as_ref(),
+        )
+        .await
+        .map_err(mcp_error)?;
         if name == "activity" || name == "activities" || name == "activity_workouts" {
             redact_location_in_place(&mut value);
         }
         value
     };
-    Ok(CallToolResult::structured(response_envelope(
+    let pagination = activity_search
+        .as_ref()
+        .map(|search| search.pagination(&data));
+    let mut envelope = response_envelope(
         requested_period(name, date, activity_id, days),
         data,
         demo,
         configured_units.as_deref(),
-    )))
+    );
+    if let Some(pagination) = pagination {
+        envelope["pagination"] = pagination;
+    }
+    Ok(CallToolResult::structured(envelope))
 }
 
 pub(crate) fn requested_period(

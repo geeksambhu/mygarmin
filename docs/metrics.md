@@ -6,7 +6,7 @@ Coverage describes this code, not what any account or device records. The Garmin
 |---|---|---|
 | Daily summary | `GET /usersummary-service/v2/dailysummaries` | Implemented for a local calendar date. |
 | Sleep and stages | `GET /sleep-service/sleep/dailySleep` | Implemented for a local date. Garmin assigns record dates; this is often the wake date. |
-| Activity search | `GET /activitylist-service/activities/search/activities` | Implemented, up to 20 records for a 1–90 day date range. |
+| Activity search | `GET /activitylist-service/activities/search/activities` | Implemented with 1–100 records per page, zero-based offset up to 10000, and optional Garmin activity type/subtype filters for a 1–90 day date range. Responses report returned count and a next offset only when the page is full and the offset remains within the local bound. |
 | Activity details | `GET /activity-service/activity/{activityId}` | Implemented for numeric activity IDs. Recognized GPS, route, location, and device identifiers are removed. |
 | Workout segments | `GET /activity-service/activity/{activityId}/workouts` | Implemented. Returns Garmin's workout segments if recorded; no custom exercise inference. |
 | Steps | `GET /usersummary-service/stats/steps/daily/{startDate}/{endDate}` | Implemented, Garmin documents a maximum 28-day range. |

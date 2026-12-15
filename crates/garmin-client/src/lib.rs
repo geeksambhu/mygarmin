@@ -35,6 +35,69 @@ pub struct Garmin {
     request_permits: Semaphore,
 }
 
+#[derive(Debug, Clone)]
+pub struct ActivitySearch {
+    offset: u16,
+    limit: u8,
+    activity_type: Option<String>,
+    activity_sub_type: Option<String>,
+}
+
+impl ActivitySearch {
+    pub fn new(
+        offset: u16,
+        limit: u8,
+        activity_type: Option<String>,
+        activity_sub_type: Option<String>,
+    ) -> Result<Self, GarminError> {
+        if limit == 0 || limit > 100 {
+            return Err(GarminError::Message(
+                "Activity page size must be between 1 and 100.".into(),
+            ));
+        }
+        if offset > 10_000 {
+            return Err(GarminError::Message(
+                "Activity offset must not exceed 10000.".into(),
+            ));
+        }
+        for filter in [&activity_type, &activity_sub_type].into_iter().flatten() {
+            if filter.is_empty()
+                || filter.len() > 64
+                || !filter
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            {
+                return Err(GarminError::Message(
+                    "Activity type filters must contain only letters, numbers, hyphens, or underscores (1–64 characters).".into(),
+                ));
+            }
+        }
+        Ok(Self {
+            offset,
+            limit,
+            activity_type,
+            activity_sub_type,
+        })
+    }
+
+    pub fn pagination(&self, data: &Value) -> Value {
+        let returned_count = data
+            .as_array()
+            .or_else(|| data.get("activities").and_then(Value::as_array))
+            .map(|records| records.len());
+        let next_offset = returned_count
+            .filter(|count| *count == usize::from(self.limit))
+            .map(|count| u32::from(self.offset) + count as u32)
+            .filter(|offset| *offset <= 10_000);
+        serde_json::json!({
+            "offset": self.offset,
+            "page_size": self.limit,
+            "returned_count": returned_count,
+            "next_offset_if_page_full": next_offset
+        })
+    }
+}
+
 impl std::fmt::Debug for Garmin {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -235,6 +298,7 @@ pub async fn endpoint(
     date: &str,
     activity_id: Option<&str>,
     days: u16,
+    activity_search: Option<&ActivitySearch>,
 ) -> Result<Value, GarminError> {
     let today = date.to_owned();
     match name {
@@ -421,16 +485,29 @@ pub async fn endpoint(
                 })?
                 .to_string();
             let start = since.as_str();
+            let default_search = ActivitySearch {
+                offset: 0,
+                limit: 20,
+                activity_type: None,
+                activity_sub_type: None,
+            };
+            let search = activity_search.unwrap_or(&default_search);
+            let offset = search.offset.to_string();
+            let limit = search.limit.to_string();
+            let mut query = vec![
+                ("start", offset.as_str()),
+                ("limit", limit.as_str()),
+                ("startDate", start),
+                ("endDate", &today),
+            ];
+            if let Some(activity_type) = &search.activity_type {
+                query.push(("activityType", activity_type));
+            }
+            if let Some(activity_sub_type) = &search.activity_sub_type {
+                query.push(("activitySubType", activity_sub_type));
+            }
             client
-                .get(
-                    "/activitylist-service/activities/search/activities",
-                    &[
-                        ("start", "0"),
-                        ("limit", "20"),
-                        ("startDate", start),
-                        ("endDate", &today),
-                    ],
-                )
+                .get("/activitylist-service/activities/search/activities", &query)
                 .await
         }
         "activity" => {
@@ -729,6 +806,26 @@ mod tests {
         assert!(validate_activity_id("9".repeat(20).as_str()).is_err());
     }
 
+    #[test]
+    fn activity_pagination_reports_only_valid_next_offsets() {
+        let search = ActivitySearch::new(10, 2, None, None).unwrap();
+        assert_eq!(
+            search.pagination(&serde_json::json!([{}, {}])),
+            serde_json::json!({
+                "offset": 10,
+                "page_size": 2,
+                "returned_count": 2,
+                "next_offset_if_page_full": 12
+            })
+        );
+
+        let final_page = ActivitySearch::new(10_000, 1, None, None).unwrap();
+        assert_eq!(
+            final_page.pagination(&serde_json::json!([{}]))["next_offset_if_page_full"],
+            serde_json::Value::Null
+        );
+    }
+
     #[tokio::test]
     async fn documented_metric_operations_use_fixed_paths_and_bounded_ranges() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -750,6 +847,7 @@ mod tests {
             "/wellness-service/wellness/daily/spo2acclimation/2026-12-15",
             "/nutrition-service/food/logs/2026-12-15",
             "/activity-service/activity/activityTypes/simple",
+            "/activitylist-service/activities/search/activities?start=25&limit=3&startDate=2026-12-14&endDate=2026-12-15&activityType=running&activitySubType=trail_running",
             "/periodichealth-service/menstrualcycle/summary/2026-12-15",
             "/periodichealth-service/menstrualcycle/dayview/2026-12-15?todayDate=2026-12-15",
             "/activity-service/activity/9001001/workouts",
@@ -820,20 +918,33 @@ mod tests {
             ("food_logs", 1, None),
             ("activity_types", 1, None),
         ] {
-            endpoint(&client, metric, date, activity_id, days)
+            endpoint(&client, metric, date, activity_id, days, None)
                 .await
                 .unwrap();
         }
+        let search =
+            ActivitySearch::new(25, 3, Some("running".into()), Some("trail_running".into()))
+                .unwrap();
+        endpoint(&client, "activities", date, None, 2, Some(&search))
+            .await
+            .unwrap();
         menstrual_endpoint(&client, "summary", date, None)
             .await
             .unwrap();
         menstrual_endpoint(&client, "day_view", date, Some(date))
             .await
             .unwrap();
-        endpoint(&client, "activity_workouts", date, Some("9001001"), 1)
+        endpoint(&client, "activity_workouts", date, Some("9001001"), 1, None)
             .await
             .unwrap();
-        assert!(endpoint(&client, "steps", date, None, 29).await.is_err());
+        assert!(
+            endpoint(&client, "steps", date, None, 29, None)
+                .await
+                .is_err()
+        );
+        assert!(ActivitySearch::new(0, 101, None, None).is_err());
+        assert!(ActivitySearch::new(0, 1, Some("run/../profile".into()), None).is_err());
+        assert!(ActivitySearch::new(10_001, 1, None, None).is_err());
         server.await.unwrap();
     }
 }

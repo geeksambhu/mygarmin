@@ -1,7 +1,7 @@
 use chrono::{NaiveDate, Utc};
 use chrono_tz::Tz;
 use clap::{Parser, Subcommand, ValueEnum};
-use garmin_client::{GarminError, endpoint};
+use garmin_client::{ActivitySearch, GarminError, endpoint};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -334,6 +334,16 @@ enum CommandKind {
     Activities {
         #[arg(long, default_value_t = 7)]
         days: u16,
+        /// Zero-based page offset, capped at 10000.
+        #[arg(long, default_value_t = 0)]
+        offset: u16,
+        /// Page size from 1 through 100.
+        #[arg(long, default_value_t = 20)]
+        limit: u8,
+        #[arg(long)]
+        activity_type: Option<String>,
+        #[arg(long)]
+        activity_sub_type: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -471,20 +481,25 @@ async fn run() -> Result<(), AppError> {
             println!("{}", serde_json::to_string_pretty(&capabilities())?);
         }
         CommandKind::Today { json: as_json } => {
-            print_query("daily_summary", None, None, 1, as_json).await?
+            print_query("daily_summary", None, None, 1, as_json, None).await?
         }
         CommandKind::Sleep {
             date,
             json: as_json,
-        } => print_query("sleep", Some(parse_date(date)?), None, 1, as_json).await?,
+        } => print_query("sleep", Some(parse_date(date)?), None, 1, as_json, None).await?,
         CommandKind::Activities {
             days,
+            offset,
+            limit,
+            activity_type,
+            activity_sub_type,
             json: as_json,
         } => {
             if days == 0 || days > 90 {
                 return Err(AppError::Message("--days must be between 1 and 90.".into()));
             }
-            print_query("activities", None, None, days, as_json).await?
+            let search = ActivitySearch::new(offset, limit, activity_type, activity_sub_type)?;
+            print_query("activities", None, None, days, as_json, Some(search)).await?
         }
         CommandKind::Metric {
             metric,
@@ -515,6 +530,7 @@ async fn run() -> Result<(), AppError> {
                 None,
                 days,
                 as_json,
+                None,
             )
             .await?
         }
@@ -645,20 +661,35 @@ async fn print_query(
     id: Option<String>,
     days: u16,
     as_json: bool,
+    activity_search: Option<ActivitySearch>,
 ) -> Result<(), AppError> {
     let config = load_config()?;
     let client = Garmin::new(load_api_key()?)?;
     let query_date = date.clone().unwrap_or_else(current_date);
-    let mut data = endpoint(&client, name, &query_date, id.as_deref(), days).await?;
+    let mut data = endpoint(
+        &client,
+        name,
+        &query_date,
+        id.as_deref(),
+        days,
+        activity_search.as_ref(),
+    )
+    .await?;
     if name == "activity" || name == "activities" {
         redact_location_in_place(&mut data);
     }
-    let output = mcp::response_envelope(
+    let pagination = activity_search
+        .as_ref()
+        .map(|search| search.pagination(&data));
+    let mut output = mcp::response_envelope(
         mcp::requested_period(name, date.as_deref(), id.as_deref(), days),
         data,
         false,
         Some(&config.units),
     );
+    if let Some(pagination) = pagination {
+        output["pagination"] = pagination;
+    }
     if as_json {
         println!("{}", serde_json::to_string_pretty(&output)?);
     } else {
