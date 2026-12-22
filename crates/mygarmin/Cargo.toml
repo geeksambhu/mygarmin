@@ -24,7 +24,7 @@ serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 thiserror.workspace = true
-rmcp = { version = "=3.14.0", default-features = false, features = ["server", "macros", "transport-io", "transport-streamable-http-server", "base64"] }
+rmcp = { version = "=3.16.0", default-features = false, features = ["server", "macros", "transport-io", "transport-streamable-http-server", "base64"] }
 secrecy = "0.10.3"
 rpassword = "7.5.5"
 schemars = "1.2.3"
